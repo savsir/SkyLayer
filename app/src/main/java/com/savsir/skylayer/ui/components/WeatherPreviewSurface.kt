@@ -1,0 +1,206 @@
+package com.savsir.skylayer.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.data.local.WallpaperStorage
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.roundToInt
+
+@Composable
+fun WeatherPreviewSurface(
+    snapshot: SkyLayerSnapshot,
+    wallpaperStorage: WallpaperStorage,
+    modifier: Modifier = Modifier,
+    isThrottled: Boolean = false,
+    onTransformCommitted: (scale: Float, offsetX: Float, offsetY: Float) -> Unit = { _, _, _ -> }
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val renderer = remember(context, wallpaperStorage) {
+        CssWeatherOverlayRenderer(
+            context = context.applicationContext,
+            storage = wallpaperStorage,
+            autoFadeEnabled = false,
+            usePreviewOverride = true
+        ).apply {
+            updateSnapshot(snapshot)
+        }
+    }
+
+    var frameTick by remember { mutableLongStateOf(0L) }
+    var viewportWidthPx by remember { mutableIntStateOf(1) }
+    var viewportHeightPx by remember { mutableIntStateOf(1) }
+
+    var liveScale by remember(snapshot.config.wallpaperVersion) {
+        mutableFloatStateOf(snapshot.config.wallpaperScale)
+    }
+    var liveOffsetX by remember(snapshot.config.wallpaperVersion) {
+        mutableFloatStateOf(snapshot.config.wallpaperOffsetX)
+    }
+    var liveOffsetY by remember(snapshot.config.wallpaperVersion) {
+        mutableFloatStateOf(snapshot.config.wallpaperOffsetY)
+    }
+    var hasPendingEdit by remember(snapshot.config.wallpaperVersion) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(snapshot) {
+        renderer.updateSnapshot(snapshot)
+        if (!hasPendingEdit) {
+            liveScale = snapshot.config.wallpaperScale
+            liveOffsetX = snapshot.config.wallpaperOffsetX
+            liveOffsetY = snapshot.config.wallpaperOffsetY
+            renderer.clearLiveTransformOverride()
+        }
+        frameTick++
+    }
+
+    LaunchedEffect(liveScale, liveOffsetX, liveOffsetY, hasPendingEdit) {
+        if (!hasPendingEdit) return@LaunchedEffect
+        delay(120L)
+        onTransformCommitted(liveScale, liveOffsetX, liveOffsetY)
+        hasPendingEdit = false
+    }
+
+    val thermalMonitor = remember(context) {
+        (context.applicationContext as SkyLayerApp).container.thermalMonitor
+    }
+    DisposableEffect(thermalMonitor) {
+        thermalMonitor.acquire()
+        onDispose { thermalMonitor.release() }
+    }
+    val thermalLevel by thermalMonitor.level.collectAsState()
+    LaunchedEffect(renderer, isThrottled, thermalLevel) {
+        renderer.setPerformanceHints(isThrottled, thermalLevel)
+        frameTick++
+    }
+
+    val currentIsThrottled by rememberUpdatedState(isThrottled)
+    val currentHasPendingEdit by rememberUpdatedState(hasPendingEdit)
+
+    // Frame-paced loop: sleeps until the next frame is due (instead of waking on every VSync),
+    // then renders on the next VSync. Runs at full display rate only during pinch-zoom/pan gestures.
+    LaunchedEffect(lifecycleOwner, renderer) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastRenderedNanos = 0L
+            while (isActive) {
+                if (!currentHasPendingEdit && lastRenderedNanos != 0L) {
+                    val intervalNs = renderer.recommendedFrameIntervalMs(currentIsThrottled) * 1_000_000L
+                    val remainingMs = (intervalNs - (System.nanoTime() - lastRenderedNanos)) / 1_000_000L
+                    if (remainingMs > 1L) delay(remainingMs)
+                }
+                withFrameNanos { frameNanos ->
+                    lastRenderedNanos = System.nanoTime()
+                    frameTick = frameNanos
+                }
+            }
+        }
+    }
+
+    DisposableEffect(renderer) {
+        onDispose {
+            renderer.release()
+        }
+    }
+
+    val hasWallpaper = snapshot.config.wallpaperPath != null
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                viewportWidthPx = size.width.coerceAtLeast(1)
+                viewportHeightPx = size.height.coerceAtLeast(1)
+            }
+            .pointerInput(hasWallpaper, snapshot.config.wallpaperVersion) {
+                if (!hasWallpaper) return@pointerInput
+                detectTapGestures(
+                    onDoubleTap = {
+                        liveScale = 1f
+                        liveOffsetX = 0f
+                        liveOffsetY = 0f
+                        hasPendingEdit = false
+                        renderer.setLiveTransformOverride(1f, 0f, 0f)
+                        frameTick++
+                        onTransformCommitted(1f, 0f, 0f)
+                    }
+                )
+            }
+            .pointerInput(hasWallpaper, snapshot.config.wallpaperVersion) {
+                if (!hasWallpaper) return@pointerInput
+                detectTransformGestures { centroid, pan, zoom, _ ->
+                    val srcDims = renderer.currentSourceAspectDimensions() ?: return@detectTransformGestures
+                    val dstW = viewportWidthPx.coerceAtLeast(1)
+                    val dstH = viewportHeightPx.coerceAtLeast(1)
+
+                    val oldScale = liveScale
+                    val newScale = (oldScale * zoom).coerceIn(
+                        CssWeatherOverlayRenderer.MIN_WALLPAPER_SCALE,
+                        CssWeatherOverlayRenderer.MAX_WALLPAPER_SCALE
+                    )
+                    val ratio = newScale / oldScale.coerceAtLeast(0.01f)
+                    val fx = centroid.x - dstW * 0.5f
+                    val fy = centroid.y - dstH * 0.5f
+
+                    val rawOffXNorm = (liveOffsetX * dstW * ratio + fx * (1f - ratio) + pan.x) / dstW.toFloat()
+                    val rawOffYNorm = (liveOffsetY * dstH * ratio + fy * (1f - ratio) + pan.y) / dstH.toFloat()
+
+                    val (clampedX, clampedY) = CssWeatherOverlayRenderer.clampNormalizedOffsets(
+                        srcW = srcDims.first,
+                        srcH = srcDims.second,
+                        dstW = dstW,
+                        dstH = dstH,
+                        userScale = newScale,
+                        offsetXNorm = rawOffXNorm,
+                        offsetYNorm = rawOffYNorm
+                    )
+
+                    liveScale = newScale
+                    liveOffsetX = clampedX
+                    liveOffsetY = clampedY
+                    hasPendingEdit = true
+                    renderer.setLiveTransformOverride(newScale, clampedX, clampedY)
+                }
+            }
+    ) {
+        // Read frameTick so Compose invalidates this Canvas on every VSync frame
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick
+        val widthPx = size.width.roundToInt()
+        val heightPx = size.height.roundToInt()
+        if (widthPx > 0 && heightPx > 0) {
+            drawIntoCanvas { canvas ->
+                renderer.drawFrame(canvas.nativeCanvas, widthPx, heightPx)
+            }
+        }
+    }
+}

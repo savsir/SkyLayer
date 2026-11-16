@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SkyLayer</string>
+    <string name="wallpaper_service_label">SkyLayer Canlı Hava Durumu</string>
+    <string name="wallpaper_service_description">Seçtiğiniz duvar kağıdının üzerine Pixel tarzı animasyonlu hava durumu ve derinlik efektleri uygular.</string>
+
+    <!-- Studio Screen -->
+    <string name="studio_pick_wallpaper">Duvar Kağıdı</string>
+    <string name="studio_effects">Efektler</string>
+    <string name="studio_effect_test_cta">Efekt Testi</string>
+    <string name="studio_depth_toggle">Derinlik</string>
+    <string name="studio_settings">Ayarlar</string>
+    <string name="studio_how_to_use">Nasıl Kullanılır?</string>
+    <string name="studio_apply_wallpaper">Duvar Kağıdı Yap</string>
+    <string name="studio_apply_more_options">Diğer duvar kağıdı seçenekleri</string>
+    <string name="studio_reset_defaults">Efekt ayarlarını sıfırla</string>
+    <string name="studio_reset_wallpaper_transform">Duvar kağıdı konumunu sıfırla</string>
+    <string name="studio_refresh_weather">Canlı hava durumunu yenile</string>
+    <string name="studio_toggle_toolbar">Araç çubuğunu aç/kapat</string>
+    <string name="studio_preview_badge">Önizleme</string>
+    <string name="studio_live_badge">Canlı</string>
+
+    <string name="studio_empty_title">Tuvalinizi seçin</string>
+    <string name="studio_empty_subtitle">Cihazınızdan bir fotoğraf seçerek üzerine Pixel tarzı canlı hava durumu ve özne derinliği ekleyin.</string>
+    <string name="studio_empty_cta">Duvar Kağıdı Seç</string>
+
+    <string name="studio_processing_depth">Özne derinliği analiz ediliyor…</string>
+    <string name="studio_depth_ready">Derinlik katmanı aktif</string>
+    <string name="studio_depth_no_subject">Ön plan öznesi algılanamadı; atmosferik 2D katman kullanılıyor.</string>
+    <string name="studio_depth_disabled">Derinlik katmanı duraklatıldı</string>
+
+    <string name="studio_weather_unknown_location">Konum seçin</string>
+    <string name="studio_weather_loading">Hava durumu güncelleniyor…</string>
+    <string name="studio_weather_error">Hava durumu alınamadı</string>
+    <string name="studio_weather_updated_just_now">Az önce güncellendi</string>
+    <string name="studio_weather_updated_at">Güncelleme: %1$s</string>
+    <string name="studio_temperature_celsius">%1$d°C</string>
+    <string name="studio_temperature_fahrenheit">%1$d°F</string>
+
+    <string name="studio_location_permission_needed">Yerel hava durumunuz için konum izni önerilir</string>
+    <string name="studio_grant_permission">İzin Ver</string>
+    <string name="studio_wallpaper_picker_error">Seçilen görsel açılamadı.</string>
+    <string name="studio_wallpaper_applied_hint">Ekranınıza uygulamak için sistem seçicisinden SkyLayer\'ı onaylayın.</string>
+    <string name="studio_wallpaper_restore_hint">Uygulama güncellendi — canlı duvar kağıdını geri yüklemek için SkyLayer\'ı onaylayın.</string>
+
+    <!-- Weather Conditions -->
+    <string name="weather_clear_day">Açık ve Güneşli</string>
+    <string name="weather_clear_night">Açık Gece</string>
+    <string name="weather_partly_cloudy">Parçalı Bulutlu</string>
+    <string name="weather_cloudy">Çok Bulutlu</string>
+    <string name="weather_fog">Sisli ve Puslu</string>
+    <string name="weather_drizzle">Hafif Çiseleme</string>
+    <string name="weather_rain">Yağmurlu</string>
+    <string name="weather_heavy_rain">Sağanak Yağış</string>
+    <string name="weather_thunderstorm">Gök Gürültülü Fırtına</string>
+    <string name="weather_snow">Kar Yağışlı</string>
+
+    <!-- Effects Sheet -->
+    <string name="sheet_effects_title">Hava Durumu Stüdyosu</string>
+    <string name="sheet_effects_mode_label">Kaynak Modu</string>
+    <string name="sheet_effects_mode_live">Canlı Hava</string>
+    <string name="sheet_effects_mode_preview">Efekt Testi</string>
+    <string name="sheet_effects_daylight_label">Gündüz / Gece Testi</string>
+    <string name="sheet_effects_daylight_auto">Otomatik</string>
+    <string name="sheet_effects_daylight_day">Gündüz</string>
+    <string name="sheet_effects_daylight_night">Gece</string>
+    <string name="sheet_effects_condition_label">Önizleme Koşulu</string>
+    <string name="sheet_effects_intensity">Efekt Yoğunluğu</string>
+    <string name="sheet_effects_droplets">Cam Damlası Kırılması</string>
+    <string name="sheet_effects_parallax">Derinlik Paralaksı</string>
+    <string name="sheet_effects_atmosphere_dim">Atmosferik Ton &amp; Karartma</string>
+    <string name="sheet_effects_depth_switch">Özne Derinlik Ayrımı</string>
+    <string name="sheet_effects_depth_subtitle">Bulut, sis ve uzak yağmuru ön plan öznesinin arkasından geçir</string>
+    <string name="sheet_effects_percent_value">%%%1$d</string>
+
+    <!-- Depth Sheet -->
+    <string name="sheet_depth_title">Özne Derinlik Ayrımı</string>
+    <string name="sheet_depth_ready_title">Ön plan öznesi algılandı</string>
+    <string name="sheet_depth_ready_desc">Gökyüzü ışığı, bulutlar, şimşek parlamaları ve uzak yağış öznenin arkasında; yakın yağmur ve kar taneleri ise önünde kalır.</string>
+    <string name="sheet_depth_unavailable_title">Ön plan öznesi bulunamadı</string>
+    <string name="sheet_depth_unavailable_desc">Derinlik katmanını kullanabilmek için belirgin bir ön plan öznesine (kişi, evcil hayvan veya nesne) sahip bir duvar kağıdı seçin.</string>
+    <string name="sheet_depth_pick_wallpaper">Başka Duvar Kağıdı Seç</string>
+
+    <!-- Location Sheet -->
+    <string name="sheet_location_title">Hava Durumu Konumu</string>
+    <string name="sheet_location_mode_gps">Otomatik GPS</string>
+    <string name="sheet_location_mode_manual">Sabit Şehir</string>
+    <string name="sheet_location_search_hint">Şehir adı ara…</string>
+    <string name="sheet_location_search_empty">Dünya genelinde aramak için şehir adı yazın.</string>
+    <string name="sheet_location_search_no_results">Eşleşen şehir bulunamadı.</string>
+    <string name="sheet_location_search_error">Arama başarısız. Bağlantınızı kontrol edin.</string>
+    <string name="sheet_location_current_coords">Koordinatlar: %1$.2f, %2$.2f</string>
+    <string name="sheet_location_use_gps">Mevcut GPS Konumunu Kullan</string>
+    <string name="sheet_location_city_format">%1$s, %2$s</string>
+
+    <!-- Settings Sheet -->
+    <string name="sheet_settings_title">Ayarlar</string>
+    <string name="settings_language_title">Dil</string>
+    <string name="settings_language_system">Sistem</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_language_tr">Türkçe</string>
+    <string name="settings_provider_title">Hava Durumu Sağlayıcısı</string>
+    <string name="settings_provider_open_meteo">Open-Meteo</string>
+    <string name="settings_provider_open_meteo_desc">Ücretsiz, API anahtarı gerektirmez (Varsayılan)</string>
+    <string name="settings_provider_openweathermap">OpenWeatherMap</string>
+    <string name="settings_provider_openweathermap_desc">Kişisel OpenWeatherMap API anahtarınızı kullanır</string>
+    <string name="settings_owm_api_key_label">OpenWeatherMap API Anahtarı</string>
+    <string name="settings_owm_api_key_hint">API anahtarınızı yapıştırın</string>
+    <string name="settings_save_api_key">Anahtarı Kaydet</string>
+    <string name="settings_api_key_saved">API anahtarı kaydedildi</string>
+    <string name="settings_sync_interval_title">Arka Plan Güncelleme Sıklığı</string>
+    <string name="settings_interval_30m">30 dk</string>
+    <string name="settings_interval_1h">1 saat</string>
+    <string name="settings_interval_3h">3 saat</string>
+    <string name="settings_units_title">Sıcaklık Birimi</string>
+    <string name="settings_unit_celsius">Santigrat (°C)</string>
+    <string name="settings_unit_fahrenheit">Fahrenhayt (°F)</string>
+    <string name="settings_battery_saver_title">Uyarlanabilir Pil Tasarrufu</string>
+    <string name="settings_battery_saver_desc">Sistem Pil Tasarrufu etkinken kare hızını 30 FPS ile sınırla</string>
+    <string name="settings_effect_duration_title">Efekt Süresi</string>
+    <string name="settings_effect_duration_desc">Bu süre dolduğunda güç tasarrufu sağlamak ve ısınmayı önlemek için efektler solarak normal duvar kağıdına döner</string>
+    <string name="settings_effect_duration_seconds">%1$d sn</string>
+    <string name="settings_replay_home_title">Anasayfaya dönünce efekti göster</string>
+    <string name="settings_replay_home_desc">Herhangi bir uygulamadan anasayfaya her dönüldüğünde hava durumu efektini yeniden başlat</string>
+    <string name="settings_close">Tamam</string>
+
+    <!-- How to Use Sheet -->
+    <string name="sheet_help_title">Nasıl Kullanılır?</string>
+    <string name="sheet_help_wallpaper_title">Duvar Kağıdı Seçimi ve Düzenleme</string>
+    <string name="sheet_help_wallpaper_desc">Alt çubuktaki Duvar Kağıdı simgesine dokunarak galerinizden bir fotoğraf seçin. Görseli iki parmakla yakınlaştırıp uzaklaştırabilir, sürükleyerek hizalayabilir ve çift dokunarak konumunu sıfırlayabilirsiniz. Hazır olduğunuzda Duvar Kağıdı Yap butonuna dokunup sistem seçicisinden SkyLayer\'ı onaylayın.</string>
+    <string name="sheet_help_weather_title">Canlı Hava Durumu Efektleri</string>
+    <string name="sheet_help_weather_desc">SkyLayer bulunduğunuz konumdaki hava durumunu ve gün doğumu/gün batımı saatlerini takip ederek duvar kağıdınıza güneş ışığı, ay ve yıldızlar, bulut, yağmur, fırtına parıltısı, kar veya sis efektlerini uygular. Üstteki hava durumu kartından GPS veya sabit şehir seçebilir, Ayarlar\'dan efekt süresini ve anasayfaya dönüşte tekrar oynatmayı düzenleyebilirsiniz.</string>
+    <string name="sheet_help_depth_title">Özne Derinlik Ayrımı</string>
+    <string name="sheet_help_depth_desc">Fotoğrafınızda belirgin bir ön plan öznesi (kişi, evcil hayvan veya nesne) varsa otomatik olarak algılanır. Alt çubuktaki Derinlik penceresinden bu özelliği açıp kapatabilirsiniz; açıkken gökyüzü ışığı, bulutlar ve uzak yağmur öznenin arkasında kalırken yakın yağmur ve kar taneleri önünden geçer.</string>
+</resources>

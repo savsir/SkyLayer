@@ -1,0 +1,93 @@
+package com.savsir.skylayer.data.location
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Address
+import android.location.Geocoder
+import android.location.Location
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.coroutines.resume
+
+data class ResolvedLocation(
+    val latitude: Double,
+    val longitude: Double,
+    val cityName: String
+)
+
+class LocationTracker(private val context: Context) {
+
+    private val fusedClient by lazy {
+        LocationServices.getFusedLocationProviderClient(context)
+    }
+
+    fun hasLocationPermission(): Boolean {
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return coarse || fine
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun getCurrentLocation(): ResolvedLocation? {
+        if (!hasLocationPermission()) return null
+        val location = fetchCurrentOrLastLocation() ?: return null
+        val city = resolveCityName(location.latitude, location.longitude)
+        return ResolvedLocation(
+            latitude = location.latitude,
+            longitude = location.longitude,
+            cityName = city
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun fetchCurrentOrLastLocation(): Location? {
+        val tokenSource = CancellationTokenSource()
+        return runCatching {
+            fusedClient.getCurrentLocation(
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                tokenSource.token
+            ).await()
+        }.getOrNull() ?: runCatching {
+            fusedClient.lastLocation.await()
+        }.getOrNull()
+    }
+
+    suspend fun resolveCityName(latitude: Double, longitude: Double): String =
+        withContext(Dispatchers.IO) {
+            if (!Geocoder.isPresent()) return@withContext ""
+            val geocoder = Geocoder(context, Locale.getDefault())
+            runCatching {
+                val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    suspendCancellableCoroutine<List<Address>> { cont ->
+                        geocoder.getFromLocation(latitude, longitude, 1) { list ->
+                            if (cont.isActive) cont.resume(list)
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    geocoder.getFromLocation(latitude, longitude, 1).orEmpty()
+                }
+                val address = addresses.firstOrNull()
+                address?.locality
+                    ?: address?.subAdminArea
+                    ?: address?.adminArea
+                    ?: ""
+            }.getOrDefault("")
+        }
+}

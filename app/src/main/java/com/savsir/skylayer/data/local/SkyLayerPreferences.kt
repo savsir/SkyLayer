@@ -1,0 +1,275 @@
+package com.savsir.skylayer.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.savsir.skylayer.domain.model.AppLanguage
+import com.savsir.skylayer.domain.model.EffectDuration
+import com.savsir.skylayer.domain.model.EffectSourceMode
+import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.PreviewDaylightMode
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.TemperatureUnit
+import com.savsir.skylayer.domain.model.UserSettings
+import com.savsir.skylayer.domain.model.WallpaperConfig
+import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherProviderType
+import com.savsir.skylayer.domain.model.WeatherState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.skyLayerDataStore: DataStore<Preferences> by preferencesDataStore(name = "skylayer_prefs")
+
+class SkyLayerPreferences(private val context: Context) {
+
+    private object Keys {
+        val WALLPAPER_PATH = stringPreferencesKey("wallpaper_path")
+        val MASK_PATH = stringPreferencesKey("mask_path")
+        val HAS_SUBJECT_MASK = booleanPreferencesKey("has_subject_mask")
+        val DEPTH_ENABLED = booleanPreferencesKey("depth_enabled")
+        val SOURCE_MODE = stringPreferencesKey("source_mode")
+        val PREVIEW_EFFECT = stringPreferencesKey("preview_effect")
+        val PREVIEW_DAYLIGHT_MODE = stringPreferencesKey("preview_daylight_mode")
+        val INTENSITY = floatPreferencesKey("intensity")
+        val BATTERY_SAVER_ADAPTIVE = booleanPreferencesKey("battery_saver_adaptive")
+        val SEED_COLOR = intPreferencesKey("seed_color")
+        val WALLPAPER_VERSION = longPreferencesKey("wallpaper_version")
+        val WALLPAPER_SCALE = floatPreferencesKey("wallpaper_scale")
+        val WALLPAPER_OFFSET_X = floatPreferencesKey("wallpaper_offset_x")
+        val WALLPAPER_OFFSET_Y = floatPreferencesKey("wallpaper_offset_y")
+
+        val WEATHER_EFFECT = stringPreferencesKey("weather_effect")
+        val WEATHER_TEMP_C = doublePreferencesKey("weather_temp_c")
+        val WEATHER_WIND_KMH = doublePreferencesKey("weather_wind_kmh")
+        val WEATHER_CLOUD_COVER = intPreferencesKey("weather_cloud_cover")
+        val WEATHER_IS_DAYLIGHT = booleanPreferencesKey("weather_is_daylight")
+        val WEATHER_SUNRISE_MS = longPreferencesKey("weather_sunrise_ms")
+        val WEATHER_SUNSET_MS = longPreferencesKey("weather_sunset_ms")
+        val WEATHER_LOCATION_NAME = stringPreferencesKey("weather_location_name")
+        val WEATHER_LAT = doublePreferencesKey("weather_lat")
+        val WEATHER_LON = doublePreferencesKey("weather_lon")
+        val WEATHER_UPDATED_AT = longPreferencesKey("weather_updated_at")
+        val WEATHER_PROVIDER_USED = stringPreferencesKey("weather_provider_used")
+
+        val LANGUAGE = stringPreferencesKey("language")
+        val PROVIDER_TYPE = stringPreferencesKey("provider_type")
+        val OWM_API_KEY = stringPreferencesKey("owm_api_key")
+        val LOCATION_MODE = stringPreferencesKey("location_mode")
+        val MANUAL_CITY_NAME = stringPreferencesKey("manual_city_name")
+        val MANUAL_LAT = doublePreferencesKey("manual_lat")
+        val MANUAL_LON = doublePreferencesKey("manual_lon")
+        val SYNC_INTERVAL_MINUTES = longPreferencesKey("sync_interval_minutes")
+        val TEMPERATURE_UNIT = stringPreferencesKey("temperature_unit")
+        val EFFECT_DURATION_SECONDS = intPreferencesKey("effect_duration_seconds")
+        val REPLAY_ON_HOME_RETURN = booleanPreferencesKey("replay_on_home_return")
+        val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
+        val LAST_KNOWN_UPDATE_TIME = longPreferencesKey("last_known_update_time")
+    }
+
+    val snapshotFlow: Flow<SkyLayerSnapshot> = context.skyLayerDataStore.data.map { prefs ->
+        SkyLayerSnapshot(
+            config = WallpaperConfig(
+                wallpaperPath = prefs[Keys.WALLPAPER_PATH],
+                maskPath = prefs[Keys.MASK_PATH],
+                hasSubjectMask = prefs[Keys.HAS_SUBJECT_MASK] ?: false,
+                depthEnabled = prefs[Keys.DEPTH_ENABLED] ?: true,
+                sourceMode = enumOrDefault(prefs[Keys.SOURCE_MODE], EffectSourceMode.LIVE),
+                previewEffectType = enumOrDefault(prefs[Keys.PREVIEW_EFFECT], WeatherEffectType.RAIN),
+                previewDaylightMode = enumOrDefault(prefs[Keys.PREVIEW_DAYLIGHT_MODE], PreviewDaylightMode.AUTO),
+                intensity = prefs[Keys.INTENSITY] ?: 0.72f,
+                batterySaverAdaptive = prefs[Keys.BATTERY_SAVER_ADAPTIVE] ?: true,
+                seedColorInt = prefs[Keys.SEED_COLOR],
+                wallpaperVersion = prefs[Keys.WALLPAPER_VERSION] ?: 0L,
+                wallpaperScale = prefs[Keys.WALLPAPER_SCALE] ?: 1f,
+                wallpaperOffsetX = prefs[Keys.WALLPAPER_OFFSET_X] ?: 0f,
+                wallpaperOffsetY = prefs[Keys.WALLPAPER_OFFSET_Y] ?: 0f
+            ),
+            weather = WeatherState(
+                effectType = enumOrDefault(prefs[Keys.WEATHER_EFFECT], WeatherEffectType.CLEAR_DAY),
+                temperatureCelsius = prefs[Keys.WEATHER_TEMP_C] ?: 21.0,
+                windSpeedKmh = prefs[Keys.WEATHER_WIND_KMH] ?: 8.0,
+                cloudCoverPercent = prefs[Keys.WEATHER_CLOUD_COVER] ?: 10,
+                isDaylight = prefs[Keys.WEATHER_IS_DAYLIGHT] ?: true,
+                sunriseEpochMillis = prefs[Keys.WEATHER_SUNRISE_MS],
+                sunsetEpochMillis = prefs[Keys.WEATHER_SUNSET_MS],
+                locationName = prefs[Keys.WEATHER_LOCATION_NAME] ?: "",
+                latitude = prefs[Keys.WEATHER_LAT],
+                longitude = prefs[Keys.WEATHER_LON],
+                updatedAtMillis = prefs[Keys.WEATHER_UPDATED_AT] ?: 0L,
+                providerType = enumOrDefault(prefs[Keys.WEATHER_PROVIDER_USED], WeatherProviderType.OPEN_METEO)
+            ),
+            settings = UserSettings(
+                language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
+                providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
+                openWeatherApiKey = prefs[Keys.OWM_API_KEY] ?: "",
+                locationMode = enumOrDefault(prefs[Keys.LOCATION_MODE], LocationMode.GPS),
+                manualCityName = prefs[Keys.MANUAL_CITY_NAME] ?: "",
+                manualLatitude = prefs[Keys.MANUAL_LAT],
+                manualLongitude = prefs[Keys.MANUAL_LON],
+                syncInterval = SyncInterval.entries.firstOrNull {
+                    it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
+                } ?: SyncInterval.ONE_HOUR,
+                temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
+                effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
+                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
+            )
+        )
+    }
+
+    suspend fun updateWallpaperAssets(
+        wallpaperPath: String,
+        maskPath: String?,
+        hasSubjectMask: Boolean,
+        seedColorInt: Int?
+    ) {
+        context.skyLayerDataStore.edit { prefs ->
+            prefs[Keys.WALLPAPER_PATH] = wallpaperPath
+            if (maskPath != null) {
+                prefs[Keys.MASK_PATH] = maskPath
+            } else {
+                prefs.remove(Keys.MASK_PATH)
+            }
+            prefs[Keys.HAS_SUBJECT_MASK] = hasSubjectMask
+            if (seedColorInt != null) {
+                prefs[Keys.SEED_COLOR] = seedColorInt
+            } else {
+                prefs.remove(Keys.SEED_COLOR)
+            }
+            prefs[Keys.WALLPAPER_VERSION] = System.currentTimeMillis()
+            prefs[Keys.WALLPAPER_SCALE] = 1f
+            prefs[Keys.WALLPAPER_OFFSET_X] = 0f
+            prefs[Keys.WALLPAPER_OFFSET_Y] = 0f
+        }
+    }
+
+    suspend fun updateConfig(transform: (WallpaperConfig) -> WallpaperConfig) {
+        context.skyLayerDataStore.edit { prefs ->
+            val current = WallpaperConfig(
+                wallpaperPath = prefs[Keys.WALLPAPER_PATH],
+                maskPath = prefs[Keys.MASK_PATH],
+                hasSubjectMask = prefs[Keys.HAS_SUBJECT_MASK] ?: false,
+                depthEnabled = prefs[Keys.DEPTH_ENABLED] ?: true,
+                sourceMode = enumOrDefault(prefs[Keys.SOURCE_MODE], EffectSourceMode.LIVE),
+                previewEffectType = enumOrDefault(prefs[Keys.PREVIEW_EFFECT], WeatherEffectType.RAIN),
+                previewDaylightMode = enumOrDefault(prefs[Keys.PREVIEW_DAYLIGHT_MODE], PreviewDaylightMode.AUTO),
+                intensity = prefs[Keys.INTENSITY] ?: 0.72f,
+                batterySaverAdaptive = prefs[Keys.BATTERY_SAVER_ADAPTIVE] ?: true,
+                seedColorInt = prefs[Keys.SEED_COLOR],
+                wallpaperVersion = prefs[Keys.WALLPAPER_VERSION] ?: 0L,
+                wallpaperScale = prefs[Keys.WALLPAPER_SCALE] ?: 1f,
+                wallpaperOffsetX = prefs[Keys.WALLPAPER_OFFSET_X] ?: 0f,
+                wallpaperOffsetY = prefs[Keys.WALLPAPER_OFFSET_Y] ?: 0f
+            )
+            val updated = transform(current)
+            prefs[Keys.DEPTH_ENABLED] = updated.depthEnabled
+            prefs[Keys.SOURCE_MODE] = updated.sourceMode.name
+            prefs[Keys.PREVIEW_EFFECT] = updated.previewEffectType.name
+            prefs[Keys.PREVIEW_DAYLIGHT_MODE] = updated.previewDaylightMode.name
+            prefs[Keys.INTENSITY] = updated.intensity.coerceIn(0f, 1f)
+            prefs[Keys.BATTERY_SAVER_ADAPTIVE] = updated.batterySaverAdaptive
+            prefs[Keys.WALLPAPER_SCALE] = updated.wallpaperScale.coerceIn(1f, 3.5f)
+            prefs[Keys.WALLPAPER_OFFSET_X] = updated.wallpaperOffsetX
+            prefs[Keys.WALLPAPER_OFFSET_Y] = updated.wallpaperOffsetY
+        }
+    }
+
+    suspend fun saveWeatherState(weather: WeatherState) {
+        context.skyLayerDataStore.edit { prefs ->
+            prefs[Keys.WEATHER_EFFECT] = weather.effectType.name
+            prefs[Keys.WEATHER_TEMP_C] = weather.temperatureCelsius
+            prefs[Keys.WEATHER_WIND_KMH] = weather.windSpeedKmh
+            prefs[Keys.WEATHER_CLOUD_COVER] = weather.cloudCoverPercent
+            prefs[Keys.WEATHER_IS_DAYLIGHT] = weather.isDaylight
+            if (weather.sunriseEpochMillis != null) {
+                prefs[Keys.WEATHER_SUNRISE_MS] = weather.sunriseEpochMillis
+            } else {
+                prefs.remove(Keys.WEATHER_SUNRISE_MS)
+            }
+            if (weather.sunsetEpochMillis != null) {
+                prefs[Keys.WEATHER_SUNSET_MS] = weather.sunsetEpochMillis
+            } else {
+                prefs.remove(Keys.WEATHER_SUNSET_MS)
+            }
+            prefs[Keys.WEATHER_LOCATION_NAME] = weather.locationName
+            weather.latitude?.let { prefs[Keys.WEATHER_LAT] = it }
+            weather.longitude?.let { prefs[Keys.WEATHER_LON] = it }
+            prefs[Keys.WEATHER_UPDATED_AT] = weather.updatedAtMillis
+            prefs[Keys.WEATHER_PROVIDER_USED] = weather.providerType.name
+        }
+    }
+
+    suspend fun updateSettings(transform: (UserSettings) -> UserSettings) {
+        context.skyLayerDataStore.edit { prefs ->
+            val current = UserSettings(
+                language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
+                providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
+                openWeatherApiKey = prefs[Keys.OWM_API_KEY] ?: "",
+                locationMode = enumOrDefault(prefs[Keys.LOCATION_MODE], LocationMode.GPS),
+                manualCityName = prefs[Keys.MANUAL_CITY_NAME] ?: "",
+                manualLatitude = prefs[Keys.MANUAL_LAT],
+                manualLongitude = prefs[Keys.MANUAL_LON],
+                syncInterval = SyncInterval.entries.firstOrNull {
+                    it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
+                } ?: SyncInterval.ONE_HOUR,
+                temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
+                effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
+                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
+            )
+            val updated = transform(current)
+            prefs[Keys.LANGUAGE] = updated.language.name
+            prefs[Keys.PROVIDER_TYPE] = updated.providerType.name
+            prefs[Keys.OWM_API_KEY] = updated.openWeatherApiKey
+            prefs[Keys.LOCATION_MODE] = updated.locationMode.name
+            prefs[Keys.MANUAL_CITY_NAME] = updated.manualCityName
+            if (updated.manualLatitude != null) {
+                prefs[Keys.MANUAL_LAT] = updated.manualLatitude
+            } else {
+                prefs.remove(Keys.MANUAL_LAT)
+            }
+            if (updated.manualLongitude != null) {
+                prefs[Keys.MANUAL_LON] = updated.manualLongitude
+            } else {
+                prefs.remove(Keys.MANUAL_LON)
+            }
+            prefs[Keys.SYNC_INTERVAL_MINUTES] = updated.syncInterval.minutes
+            prefs[Keys.TEMPERATURE_UNIT] = updated.temperatureUnit.name
+            prefs[Keys.EFFECT_DURATION_SECONDS] = updated.effectDuration.seconds
+            prefs[Keys.REPLAY_ON_HOME_RETURN] = updated.replayOnHomeReturn
+        }
+    }
+
+    suspend fun getWallpaperRestoreState(): Pair<Boolean, Long> {
+        val prefs = context.skyLayerDataStore.data.first()
+        val wasActive = prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] ?: false
+        val lastUpdateTime = prefs[Keys.LAST_KNOWN_UPDATE_TIME] ?: 0L
+        return wasActive to lastUpdateTime
+    }
+
+    suspend fun saveWallpaperRestoreState(wasActive: Boolean, lastUpdateTime: Long) {
+        context.skyLayerDataStore.edit { prefs ->
+            prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] = wasActive
+            prefs[Keys.LAST_KNOWN_UPDATE_TIME] = lastUpdateTime
+        }
+    }
+
+    suspend fun markLiveWallpaperActive() {
+        context.skyLayerDataStore.edit { prefs ->
+            prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] = true
+        }
+    }
+
+    private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
+        if (raw == null) return default
+        return runCatching { enumValueOf<T>(raw) }.getOrDefault(default)
+    }
+}

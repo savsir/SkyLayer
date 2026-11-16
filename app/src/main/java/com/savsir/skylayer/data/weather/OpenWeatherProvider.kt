@@ -1,0 +1,102 @@
+package com.savsir.skylayer.data.weather
+
+import com.savsir.skylayer.domain.model.WeatherProviderType
+import com.savsir.skylayer.domain.model.WeatherState
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+class OpenWeatherProvider(
+    private val httpClient: HttpClient,
+    private val apiKeyProvider: suspend () -> String
+) : WeatherProvider {
+
+    override val providerType: WeatherProviderType = WeatherProviderType.OPEN_WEATHER_MAP
+
+    override suspend fun fetchCurrentWeather(
+        latitude: Double,
+        longitude: Double,
+        locationNameHint: String
+    ): WeatherState {
+        val apiKey = apiKeyProvider().trim()
+        require(apiKey.isNotEmpty()) { "OpenWeatherMap API key is missing" }
+
+        val response: OpenWeatherResponse = httpClient.get("https://api.openweathermap.org/data/2.5/weather") {
+            parameter("lat", latitude)
+            parameter("lon", longitude)
+            parameter("appid", apiKey)
+            parameter("units", "metric")
+        }.body()
+
+        val conditionId = response.weather.firstOrNull()?.id ?: 800
+        val windKmh = (response.wind?.speed ?: 0.0) * 3.6
+        val sunrise = response.sys?.sunrise ?: 0L
+        val sunset = response.sys?.sunset ?: Long.MAX_VALUE
+        val isDay = response.dt in sunrise until sunset
+        val sunriseMillis = response.sys?.sunrise?.takeIf { it > 0L }?.times(1000L)
+        val sunsetMillis = response.sys?.sunset?.takeIf { it > 0L }?.times(1000L)
+
+        val effect = WeatherCodeMapper.fromOpenWeatherId(
+            conditionId = conditionId,
+            isDaylight = isDay,
+            windSpeedKmh = windKmh
+        )
+
+        val resolvedName = response.name.takeIf { it.isNotBlank() } ?: locationNameHint
+
+        return WeatherState(
+            effectType = effect,
+            temperatureCelsius = response.main.temp,
+            windSpeedKmh = windKmh,
+            cloudCoverPercent = response.clouds?.all ?: 0,
+            isDaylight = isDay,
+            sunriseEpochMillis = sunriseMillis,
+            sunsetEpochMillis = sunsetMillis,
+            locationName = resolvedName,
+            latitude = latitude,
+            longitude = longitude,
+            updatedAtMillis = System.currentTimeMillis(),
+            providerType = WeatherProviderType.OPEN_WEATHER_MAP
+        )
+    }
+
+    @Serializable
+    internal data class OpenWeatherResponse(
+        val weather: List<WeatherConditionDto> = emptyList(),
+        val main: MainDto,
+        val wind: WindDto? = null,
+        val clouds: CloudsDto? = null,
+        val dt: Long = 0L,
+        val sys: SysDto? = null,
+        val name: String = ""
+    )
+
+    @Serializable
+    internal data class WeatherConditionDto(
+        val id: Int
+    )
+
+    @Serializable
+    internal data class MainDto(
+        val temp: Double
+    )
+
+    @Serializable
+    internal data class WindDto(
+        val speed: Double = 0.0
+    )
+
+    @Serializable
+    internal data class CloudsDto(
+        val all: Int = 0
+    )
+
+    @Serializable
+    internal data class SysDto(
+        val sunrise: Long = 0L,
+        val sunset: Long = Long.MAX_VALUE
+    )
+}

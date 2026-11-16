@@ -1,0 +1,373 @@
+package com.savsir.skylayer.ui.studio
+
+import android.app.Application
+import android.net.Uri
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.savsir.skylayer.R
+import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.domain.model.AppLanguage
+import com.savsir.skylayer.domain.model.CitySearchResult
+import com.savsir.skylayer.domain.model.EffectDuration
+import com.savsir.skylayer.domain.model.EffectSourceMode
+import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.PreviewDaylightMode
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.TemperatureUnit
+import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherProviderType
+import com.savsir.skylayer.worker.WeatherSyncWorker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class StudioSheet {
+    EFFECTS,
+    DEPTH,
+    LOCATION,
+    SETTINGS,
+    HOW_TO_USE
+}
+
+data class StudioTransientState(
+    val isSegmenting: Boolean = false,
+    val isRefreshingWeather: Boolean = false,
+    val hasLocationPermission: Boolean = false,
+    val activeSheet: StudioSheet? = null,
+    @param:StringRes val transientMessageRes: Int? = null,
+    val cityQuery: String = "",
+    val cityResults: List<CitySearchResult> = emptyList(),
+    val isSearchingCities: Boolean = false,
+    val hasSearchedCities: Boolean = false,
+    val citySearchFailed: Boolean = false
+)
+
+data class StudioUiState(
+    val snapshot: SkyLayerSnapshot = SkyLayerSnapshot(),
+    val transient: StudioTransientState = StudioTransientState()
+)
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as SkyLayerApp
+    private val container = app.container
+
+    private val transientState = MutableStateFlow(
+        StudioTransientState(
+            hasLocationPermission = container.locationTracker.hasLocationPermission()
+        )
+    )
+
+    private var citySearchJob: Job? = null
+
+    val uiState: StateFlow<StudioUiState> = combine(
+        container.preferences.snapshotFlow,
+        transientState
+    ) { snapshot, transient ->
+        StudioUiState(snapshot = snapshot, transient = transient)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = StudioUiState(transient = transientState.value)
+    )
+
+    init {
+        viewModelScope.launch {
+            val settings = container.preferences.snapshotFlow.first().settings
+            val canUseGps = settings.locationMode == LocationMode.GPS &&
+                container.locationTracker.hasLocationPermission()
+            val hasManualCity = settings.locationMode == LocationMode.MANUAL_CITY &&
+                settings.manualLatitude != null && settings.manualLongitude != null
+            if (canUseGps || hasManualCity) {
+                refreshWeather()
+            }
+        }
+    }
+
+    fun onLocationPermissionResult(granted: Boolean) {
+        transientState.update { it.copy(hasLocationPermission = granted) }
+        if (granted) {
+            setLocationModeGps()
+        }
+    }
+
+    fun onWallpaperPicked(uri: Uri) {
+        viewModelScope.launch {
+            transientState.update { it.copy(isSegmenting = true, transientMessageRes = null) }
+            runCatching {
+                val imported = container.wallpaperStorage.importWallpaperFromUri(uri)
+                val segmentation = container.subjectSegmenter.extractSubjectMask(imported.bitmap)
+                val maskPath = if (segmentation.hasSubject && segmentation.maskBitmap != null) {
+                    container.wallpaperStorage.saveSubjectMask(segmentation.maskBitmap)
+                } else {
+                    container.wallpaperStorage.clearSubjectMask()
+                    null
+                }
+                imported.bitmap.recycle()
+                segmentation.maskBitmap?.recycle()
+
+                container.preferences.updateWallpaperAssets(
+                    wallpaperPath = imported.wallpaperPath,
+                    maskPath = maskPath,
+                    hasSubjectMask = segmentation.hasSubject,
+                    seedColorInt = imported.seedColorInt
+                )
+                segmentation.hasSubject
+            }.onSuccess { hasSubject ->
+                transientState.update {
+                    it.copy(
+                        isSegmenting = false,
+                        transientMessageRes = if (hasSubject) {
+                            R.string.studio_depth_ready
+                        } else {
+                            R.string.studio_depth_no_subject
+                        }
+                    )
+                }
+            }.onFailure {
+                transientState.update {
+                    it.copy(
+                        isSegmenting = false,
+                        transientMessageRes = R.string.studio_wallpaper_picker_error
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshWeather() {
+        viewModelScope.launch {
+            transientState.update { it.copy(isRefreshingWeather = true, transientMessageRes = null) }
+            container.weatherRepository.refreshWeather()
+                .onSuccess {
+                    transientState.update { it.copy(isRefreshingWeather = false) }
+                }
+                .onFailure {
+                    transientState.update {
+                        it.copy(
+                            isRefreshingWeather = false,
+                            transientMessageRes = R.string.studio_weather_error
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openSheet(sheet: StudioSheet) {
+        transientState.update { it.copy(activeSheet = sheet) }
+    }
+
+    fun closeSheet() {
+        transientState.update { it.copy(activeSheet = null) }
+    }
+
+    fun clearMessage() {
+        transientState.update { it.copy(transientMessageRes = null) }
+    }
+
+    fun setDepthEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { it.copy(depthEnabled = enabled) }
+        }
+    }
+
+    fun setSourceMode(mode: EffectSourceMode) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { it.copy(sourceMode = mode) }
+        }
+    }
+
+    fun setPreviewEffect(effectType: WeatherEffectType) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { cfg ->
+                val updatedDaylightMode = when (effectType) {
+                    WeatherEffectType.CLEAR_DAY -> PreviewDaylightMode.DAY
+                    WeatherEffectType.CLEAR_NIGHT -> PreviewDaylightMode.NIGHT
+                    else -> cfg.previewDaylightMode
+                }
+                cfg.copy(
+                    sourceMode = EffectSourceMode.PREVIEW,
+                    previewEffectType = effectType,
+                    previewDaylightMode = updatedDaylightMode
+                )
+            }
+        }
+    }
+
+    fun setPreviewDaylightMode(mode: PreviewDaylightMode) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { cfg ->
+                cfg.copy(
+                    sourceMode = EffectSourceMode.PREVIEW,
+                    previewDaylightMode = mode
+                )
+            }
+        }
+    }
+
+    fun updateIntensity(value: Float) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { it.copy(intensity = value) }
+        }
+    }
+
+    fun updateWallpaperTransform(scale: Float, offsetX: Float, offsetY: Float) {
+        viewModelScope.launch {
+            container.preferences.updateConfig {
+                it.copy(
+                    wallpaperScale = scale.coerceIn(1f, 3.5f),
+                    wallpaperOffsetX = offsetX,
+                    wallpaperOffsetY = offsetY
+                )
+            }
+        }
+    }
+
+    fun resetTuning() {
+        viewModelScope.launch {
+            container.preferences.updateConfig {
+                it.copy(
+                    sourceMode = EffectSourceMode.LIVE,
+                    previewDaylightMode = PreviewDaylightMode.AUTO,
+                    depthEnabled = true,
+                    intensity = 0.72f
+                )
+            }
+        }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(language = language) }
+            SkyLayerApp.applyAppLanguage(language)
+        }
+    }
+
+    fun setProvider(provider: WeatherProviderType) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(providerType = provider) }
+            refreshWeather()
+        }
+    }
+
+    fun saveOpenWeatherApiKey(apiKey: String) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(openWeatherApiKey = apiKey.trim()) }
+            transientState.update { it.copy(transientMessageRes = R.string.settings_api_key_saved) }
+            refreshWeather()
+        }
+    }
+
+    fun setSyncInterval(interval: SyncInterval) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(syncInterval = interval) }
+            WeatherSyncWorker.schedule(app, interval)
+        }
+    }
+
+    fun setTemperatureUnit(unit: TemperatureUnit) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(temperatureUnit = unit) }
+        }
+    }
+
+    fun setBatterySaverAdaptive(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { it.copy(batterySaverAdaptive = enabled) }
+        }
+    }
+
+    fun setEffectDuration(duration: EffectDuration) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(effectDuration = duration) }
+        }
+    }
+
+    fun setReplayOnHomeReturn(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(replayOnHomeReturn = enabled) }
+        }
+    }
+
+    fun setLocationModeGps() {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(locationMode = LocationMode.GPS) }
+            refreshWeather()
+        }
+    }
+
+    fun setLocationModeManual() {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(locationMode = LocationMode.MANUAL_CITY) }
+            refreshWeather()
+        }
+    }
+
+    fun onCityQueryChanged(query: String, languageTag: String) {
+        transientState.update { it.copy(cityQuery = query, citySearchFailed = false) }
+        citySearchJob?.cancel()
+        if (query.trim().length < 2) {
+            transientState.update {
+                it.copy(
+                    cityResults = emptyList(),
+                    isSearchingCities = false,
+                    hasSearchedCities = false
+                )
+            }
+            return
+        }
+        citySearchJob = viewModelScope.launch {
+            delay(350L)
+            transientState.update { it.copy(isSearchingCities = true, citySearchFailed = false) }
+            container.weatherRepository.searchCities(query, languageTag)
+                .onSuccess { results ->
+                    transientState.update {
+                        it.copy(
+                            cityResults = results,
+                            isSearchingCities = false,
+                            hasSearchedCities = true
+                        )
+                    }
+                }
+                .onFailure {
+                    transientState.update {
+                        it.copy(
+                            cityResults = emptyList(),
+                            isSearchingCities = false,
+                            hasSearchedCities = true,
+                            citySearchFailed = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun selectManualCity(city: CitySearchResult) {
+        viewModelScope.launch {
+            val displayName = if (city.country.isNotBlank()) {
+                "${city.name}, ${city.country}"
+            } else {
+                city.name
+            }
+            container.preferences.updateSettings {
+                it.copy(
+                    locationMode = LocationMode.MANUAL_CITY,
+                    manualCityName = displayName,
+                    manualLatitude = city.latitude,
+                    manualLongitude = city.longitude
+                )
+            }
+            transientState.update { it.copy(activeSheet = null) }
+            refreshWeather()
+        }
+    }
+}

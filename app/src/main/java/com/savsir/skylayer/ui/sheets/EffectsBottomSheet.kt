@@ -1,0 +1,220 @@
+package com.savsir.skylayer.ui.sheets
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.savsir.skylayer.R
+import com.savsir.skylayer.domain.model.EffectSourceMode
+import com.savsir.skylayer.domain.model.PreviewDaylightMode
+import com.savsir.skylayer.domain.model.WallpaperConfig
+import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.ui.components.iconVector
+import kotlin.math.roundToInt
+
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class
+)
+@Composable
+fun EffectsBottomSheet(
+    config: WallpaperConfig,
+    resolvedPreviewEffect: WeatherEffectType,
+    onDismiss: () -> Unit,
+    onSourceModeChanged: (EffectSourceMode) -> Unit,
+    onPreviewEffectSelected: (WeatherEffectType) -> Unit,
+    onPreviewDaylightModeChanged: (PreviewDaylightMode) -> Unit,
+    onIntensityChanged: (Float) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        scrimColor = Color.Transparent,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.sheet_effects_title),
+                style = MaterialTheme.typography.headlineSmall
+            )
+
+            Text(
+                text = stringResource(R.string.sheet_effects_mode_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            val liveLabel = stringResource(R.string.sheet_effects_mode_live)
+            val previewLabel = stringResource(R.string.sheet_effects_mode_preview)
+
+            ButtonGroup(
+                modifier = Modifier.fillMaxWidth(),
+                overflowIndicator = { menuState ->
+                    ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+                }
+            ) {
+                toggleableItem(
+                    weight = 1f,
+                    checked = config.sourceMode == EffectSourceMode.LIVE,
+                    label = liveLabel,
+                    onCheckedChange = { checked ->
+                        if (checked) onSourceModeChanged(EffectSourceMode.LIVE)
+                    }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = config.sourceMode == EffectSourceMode.PREVIEW,
+                    label = previewLabel,
+                    onCheckedChange = { checked ->
+                        if (checked) onSourceModeChanged(EffectSourceMode.PREVIEW)
+                    }
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.sheet_effects_daylight_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            val autoTimeLabel = stringResource(R.string.sheet_effects_daylight_auto)
+            val dayLabel = stringResource(R.string.sheet_effects_daylight_day)
+            val nightLabel = stringResource(R.string.sheet_effects_daylight_night)
+
+            ButtonGroup(
+                modifier = Modifier.fillMaxWidth(),
+                overflowIndicator = { menuState ->
+                    ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+                }
+            ) {
+                toggleableItem(
+                    weight = 1f,
+                    checked = config.previewDaylightMode == PreviewDaylightMode.AUTO,
+                    label = autoTimeLabel,
+                    onCheckedChange = { checked ->
+                        if (checked) onPreviewDaylightModeChanged(PreviewDaylightMode.AUTO)
+                    }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = config.previewDaylightMode == PreviewDaylightMode.DAY,
+                    label = dayLabel,
+                    onCheckedChange = { checked ->
+                        if (checked) onPreviewDaylightModeChanged(PreviewDaylightMode.DAY)
+                    }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = config.previewDaylightMode == PreviewDaylightMode.NIGHT,
+                    label = nightLabel,
+                    onCheckedChange = { checked ->
+                        if (checked) onPreviewDaylightModeChanged(PreviewDaylightMode.NIGHT)
+                    }
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.sheet_effects_condition_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                WeatherEffectType.entries.forEach { effect ->
+                    val isSelected = config.sourceMode == EffectSourceMode.PREVIEW &&
+                        resolvedPreviewEffect == effect
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onPreviewEffectSelected(effect) },
+                        label = { Text(text = stringResource(effect.labelRes)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = effect.iconVector(),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            ExpressiveTuningSlider(
+                label = stringResource(R.string.sheet_effects_intensity),
+                value = config.intensity,
+                onValueChange = onIntensityChanged
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveTuningSlider(
+    label: String,
+    value: Float,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = stringResource(R.string.sheet_effects_percent_value, (value * 100f).roundToInt()),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = 0f..1f
+        )
+    }
+}

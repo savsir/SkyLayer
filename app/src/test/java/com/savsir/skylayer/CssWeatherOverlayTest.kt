@@ -1,0 +1,145 @@
+package com.savsir.skylayer
+
+import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.engine.canvas.CloudBitmapBaker
+import com.savsir.skylayer.engine.canvas.CloudTone
+import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CssWeatherOverlayTest {
+
+    @Test
+    fun `every weather effect type maps to expected clean css overlay profile`() {
+        val clearDay = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.CLEAR_DAY,
+            isDaylight = true,
+            intensity = 0.72f,
+            windSpeedKmh = 10f
+        )
+        assertTrue(clearDay.showSun)
+        assertTrue(clearDay.includeLensHalos)
+        assertFalse(clearDay.showMoonAndStars)
+        assertEquals(0, clearDay.rainCount)
+
+        val clearNight = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.CLEAR_NIGHT,
+            isDaylight = false,
+            intensity = 0.72f,
+            windSpeedKmh = 10f
+        )
+        assertFalse(clearNight.showSun)
+        assertTrue(clearNight.showMoonAndStars)
+        assertTrue(clearNight.cloudLayers.isEmpty())
+
+        val partlyDay = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.PARTLY_CLOUDY,
+            isDaylight = true,
+            intensity = 0.72f,
+            windSpeedKmh = 10f
+        )
+        assertTrue(partlyDay.showSun)
+        assertEquals(2, partlyDay.cloudLayers.size)
+
+        val cloudy = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.CLOUDY,
+            isDaylight = true,
+            intensity = 0.72f,
+            windSpeedKmh = 10f
+        )
+        assertEquals(3, cloudy.cloudLayers.size)
+        assertEquals(CloudTone.HEAVY, cloudy.cloudLayers.first().tone)
+
+        val fog = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.FOG,
+            isDaylight = true,
+            intensity = 0.8f,
+            windSpeedKmh = 5f
+        )
+        assertTrue(fog.fogBandCount in 3..4)
+        assertTrue(fog.cloudLayers.isEmpty())
+
+        val drizzle = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.DRIZZLE,
+            isDaylight = true,
+            intensity = 0.72f,
+            windSpeedKmh = 12f
+        )
+        val rain = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.RAIN,
+            isDaylight = true,
+            intensity = 0.72f,
+            windSpeedKmh = 12f
+        )
+        val heavyRain = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.HEAVY_RAIN,
+            isDaylight = true,
+            intensity = 0.72f,
+            windSpeedKmh = 12f
+        )
+        assertTrue(drizzle.rainCount in 16..48)
+        assertTrue(rain.rainCount > drizzle.rainCount)
+        assertTrue(heavyRain.rainCount > rain.rainCount)
+
+        val storm = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.THUNDERSTORM,
+            isDaylight = false,
+            intensity = 0.8f,
+            windSpeedKmh = 35f
+        )
+        assertTrue(storm.showLightning)
+        assertTrue(storm.rainCount >= 70)
+        assertTrue(storm.rainSlantDeg > 13f)
+
+        val snow = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.SNOW,
+            isDaylight = true,
+            intensity = 0.75f,
+            windSpeedKmh = 8f
+        )
+        assertTrue(snow.snowCount in 45..92)
+        assertEquals(2, snow.cloudLayers.size)
+    }
+
+    @Test
+    fun `cloud baker noise and smoothstep stay normalized`() {
+        for (i in 0..20) {
+            val v = CloudBitmapBaker.fbm2d(i * 0.37f, i * 0.21f, seed = 43)
+            assertTrue(v in 0f..1f)
+        }
+        assertEquals(0f, CloudBitmapBaker.smoothstep(0.2f, 0.8f, 0.1f), 0.0001f)
+        assertEquals(1f, CloudBitmapBaker.smoothstep(0.2f, 0.8f, 0.9f), 0.0001f)
+        assertEquals(0.5f, CloudBitmapBaker.smoothstep(0.2f, 0.8f, 0.5f), 0.0001f)
+    }
+
+    @Test
+    fun `wallpaper transform clamps pan bounds and computes scaled translation`() {
+        // Landscape photo (2000x1000) on 1000x2000 screen -> baseScale = 2.0 -> 4000x2000
+        val params = CssWeatherOverlayRenderer.computeTransformParams(
+            srcW = 2000,
+            srcH = 1000,
+            dstW = 1000,
+            dstH = 2000,
+            userScale = 1f,
+            offsetXNorm = 10f, // way past right edge, should clamp to maxPanX = 1500px
+            offsetYNorm = 10f  // vertical fits exactly, should clamp to 0px
+        )
+        assertEquals(2.0f, params.totalScale, 0.0001f)
+        assertEquals(0f, params.translateX, 0.01f)
+        assertEquals(0f, params.translateY, 0.01f)
+
+        val (clampedX, clampedY) = CssWeatherOverlayRenderer.clampNormalizedOffsets(
+            srcW = 2000,
+            srcH = 1000,
+            dstW = 1000,
+            dstH = 2000,
+            userScale = 1.5f,
+            offsetXNorm = -5f,
+            offsetYNorm = 5f
+        )
+        assertTrue(clampedX < 0f && clampedX >= -2.5f)
+        assertTrue(clampedY > 0f && clampedY <= 0.5f)
+    }
+}
