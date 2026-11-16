@@ -1,6 +1,8 @@
 package com.savsir.skylayer.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -31,8 +34,13 @@ import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
+
+/** The looping preview freezes after this long without any interaction, so it cannot heat the device. */
+private const val PREVIEW_IDLE_PAUSE_NS = 30_000_000_000L
 
 @Composable
 fun WeatherPreviewSurface(
@@ -57,6 +65,14 @@ fun WeatherPreviewSurface(
     }
 
     var frameTick by remember { mutableLongStateOf(0L) }
+
+    // Any touch or setting change counts as activity and (re)starts the looping animation
+    val lastActivityNs = remember { AtomicLong(System.nanoTime()) }
+    var activityTick by remember { mutableIntStateOf(0) }
+    val markActivity = {
+        lastActivityNs.set(System.nanoTime())
+        activityTick++
+    }
     var viewportWidthPx by remember { mutableIntStateOf(1) }
     var viewportHeightPx by remember { mutableIntStateOf(1) }
 
@@ -81,6 +97,7 @@ fun WeatherPreviewSurface(
             liveOffsetY = snapshot.config.wallpaperOffsetY
             renderer.clearLiveTransformOverride()
         }
+        markActivity()
         frameTick++
     }
 
@@ -101,6 +118,7 @@ fun WeatherPreviewSurface(
     val thermalLevel by thermalMonitor.level.collectAsState()
     LaunchedEffect(renderer, isThrottled, thermalLevel) {
         renderer.setPerformanceHints(isThrottled, thermalLevel)
+        markActivity()
         frameTick++
     }
 
@@ -109,10 +127,20 @@ fun WeatherPreviewSurface(
 
     // Frame-paced loop: sleeps until the next frame is due (instead of waking on every VSync),
     // then renders on the next VSync. Runs at full display rate only during pinch-zoom/pan gestures.
+    // After PREVIEW_IDLE_PAUSE_NS without interaction it stops rendering until the next activity.
     LaunchedEffect(lifecycleOwner, renderer) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            lastActivityNs.set(System.nanoTime())
             var lastRenderedNanos = 0L
             while (isActive) {
+                if (!currentHasPendingEdit &&
+                    System.nanoTime() - lastActivityNs.get() > PREVIEW_IDLE_PAUSE_NS
+                ) {
+                    val seenTick = activityTick
+                    snapshotFlow { activityTick }.first { it != seenTick }
+                    lastRenderedNanos = 0L
+                    continue
+                }
                 if (!currentHasPendingEdit && lastRenderedNanos != 0L) {
                     val intervalNs = renderer.recommendedFrameIntervalMs(currentIsThrottled) * 1_000_000L
                     val remainingMs = (intervalNs - (System.nanoTime() - lastRenderedNanos)) / 1_000_000L
@@ -140,6 +168,12 @@ fun WeatherPreviewSurface(
             .onSizeChanged { size ->
                 viewportWidthPx = size.width.coerceAtLeast(1)
                 viewportHeightPx = size.height.coerceAtLeast(1)
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    markActivity()
+                }
             }
             .pointerInput(hasWallpaper, snapshot.config.wallpaperVersion) {
                 if (!hasWallpaper) return@pointerInput

@@ -1,6 +1,8 @@
 package com.savsir.skylayer.engine.canvas
 
 import android.graphics.Canvas
+import android.os.Build
+import android.view.Surface
 import android.view.SurfaceHolder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -9,6 +11,9 @@ import kotlin.concurrent.withLock
 /**
  * Lightweight render-thread engine that drives [CssWeatherOverlayRenderer] onto a
  * [SurfaceHolder] using hardware-accelerated Canvas locking (`lockHardwareCanvas`).
+ *
+ * While animating, frames start on a display VSync ([VsyncGate]) and the compositor is told the
+ * intended frame rate, so the work done per second turns into an even cadence instead of jitter.
  */
 class CanvasWallpaperEngine(
     private val renderer: CssWeatherOverlayRenderer
@@ -31,6 +36,7 @@ class CanvasWallpaperEngine(
     private var thermalLevel: Int = RenderPolicy.THERMAL_NORMAL
     private var shouldExit: Boolean = false
     private var frameSequence: Long = 0L
+    private val vsyncGate = VsyncGate()
 
     fun start() {
         lock.withLock {
@@ -137,7 +143,7 @@ class CanvasWallpaperEngine(
         }
     }
 
-    /** 0 = normal, 1 = moderate (reduced), 2 = severe (effects paused until the device cools). */
+    /** 0 = normal, 1 = light, 2 = moderate (reduced), 3 = severe (effects paused until the device cools). */
     fun setThermalLevel(level: Int) {
         lock.withLock {
             if (thermalLevel == level) return
@@ -165,13 +171,24 @@ class CanvasWallpaperEngine(
         lock.withLock {
             thread = null
         }
+        vsyncGate.release()
         renderer.release()
+    }
+
+    private companion object {
+        /** Wake this long before a frame is due so the VSync it should start on is not missed. */
+        const val VSYNC_SLACK_NS = 3_000_000L
+        /** Fallback when no display events arrive (e.g. screen turning off). */
+        const val VSYNC_TIMEOUT_NS = 34_000_000L
     }
 
     private inner class RenderThread : Thread("SkyLayerCanvasThread") {
         override fun run() {
             try {
-                var nextFrameDeadlineNs = System.nanoTime()
+                var frameStartNs = System.nanoTime()
+                var paceToVsync = false
+                var hintedSurface: Surface? = null
+                var hintedFrameRate = 0f
                 while (true) {
                     var holder: SurfaceHolder? = null
                     var width = 1
@@ -189,7 +206,7 @@ class CanvasWallpaperEngine(
                                 )
                         ) {
                             condition.await()
-                            nextFrameDeadlineNs = System.nanoTime()
+                            paceToVsync = false
                         }
                         if (shouldExit) {
                             exitRequested = true
@@ -209,6 +226,13 @@ class CanvasWallpaperEngine(
 
                     if (exitRequested) break
                     val targetHolder = holder ?: continue
+
+                    frameStartNs = if (paceToVsync) {
+                        vsyncGate.awaitNextVsync(VSYNC_TIMEOUT_NS)
+                    } else {
+                        System.nanoTime()
+                    }
+                    paceToVsync = false
 
                     var keepAnimating = false
                     var framePosted = false
@@ -231,10 +255,10 @@ class CanvasWallpaperEngine(
                         }
                     }
 
-                    val targetFrameNs = renderer.recommendedFrameIntervalMs(lowPower) * 1_000_000L
-                    val nowNs = System.nanoTime()
-                    nextFrameDeadlineNs = (nextFrameDeadlineNs + targetFrameNs).coerceAtLeast(nowNs + 2_000_000L)
-                    val sleepNs = (nextFrameDeadlineNs - nowNs).coerceAtLeast(2_000_000L)
+                    val frameIntervalMs = renderer.recommendedFrameIntervalMs(lowPower)
+                    // Wake slightly before the frame is due, then start it on the following VSync.
+                    val sleepNs = frameStartNs + frameIntervalMs * 1_000_000L - VSYNC_SLACK_NS - System.nanoTime()
+                    var goingIdle = false
                     lock.withLock {
                         if (framePosted) {
                             frameSequence++
@@ -243,15 +267,42 @@ class CanvasWallpaperEngine(
                         if (!isVisible) {
                             // Drawn initial frame while hidden; sleep cleanly until visible
                             rendererIdle = true
+                            goingIdle = true
                         } else if (!keepAnimating && !surfaceUpdated && !renderRequested && !needsInitialFrame) {
                             rendererIdle = true
-                        } else if (!shouldExit && isVisible) {
-                            condition.await(sleepNs, TimeUnit.NANOSECONDS)
+                            goingIdle = true
+                        } else if (!shouldExit) {
+                            if (sleepNs > 0L) {
+                                condition.await(sleepNs, TimeUnit.NANOSECONDS)
+                            }
+                            paceToVsync = keepAnimating
                         }
+                    }
+
+                    // Tell the compositor which rate we animate at (0 = no preference while idle)
+                    val wantedFrameRate = if (goingIdle || !keepAnimating) {
+                        0f
+                    } else {
+                        RenderPolicy.frameRateHint(frameIntervalMs)
+                    }
+                    val surface = targetHolder.surface
+                    if (surface !== hintedSurface || wantedFrameRate != hintedFrameRate) {
+                        hintedSurface = surface
+                        hintedFrameRate = wantedFrameRate
+                        applyFrameRateHint(surface, wantedFrameRate)
                     }
                 }
             } catch (_: InterruptedException) {
                 currentThread().interrupt()
+            }
+        }
+
+        private fun applyFrameRateHint(surface: Surface?, frameRate: Float) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || surface == null) return
+            runCatching {
+                if (surface.isValid) {
+                    surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
             }
         }
 

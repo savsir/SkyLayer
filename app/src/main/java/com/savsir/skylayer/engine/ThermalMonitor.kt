@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Publishes a coarse thermal level (0 normal, 1 moderate, 2 severe) from the platform thermal
- * status (API 29+). Listening is reference counted so it only runs while a renderer is alive.
+ * Publishes a coarse thermal level (0 normal, 1 light, 2 moderate, 3 severe) from the platform
+ * thermal status (API 29+). Listening is reference counted so it only runs while a renderer is alive.
  * On API < 29 the level is always 0.
  */
 class ThermalMonitor(context: Context) {
@@ -65,12 +65,14 @@ class ThermalMonitor(context: Context) {
 
     companion object {
         // Mirrors PowerManager.THERMAL_STATUS_* (NONE=0, LIGHT=1, MODERATE=2, SEVERE=3, ...)
+        private const val STATUS_LIGHT = 1
         private const val STATUS_MODERATE = 2
         private const val STATUS_SEVERE = 3
 
         internal fun levelForStatus(status: Int): Int = when {
-            status >= STATUS_SEVERE -> 2
-            status >= STATUS_MODERATE -> 1
+            status >= STATUS_SEVERE -> 3
+            status >= STATUS_MODERATE -> 2
+            status >= STATUS_LIGHT -> 1
             else -> 0
         }
     }
