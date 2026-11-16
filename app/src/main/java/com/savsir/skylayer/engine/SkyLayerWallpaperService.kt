@@ -17,6 +17,7 @@ import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.engine.canvas.CanvasWallpaperEngine
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
+import com.savsir.skylayer.engine.video.VideoWallpaperPresenter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,7 +48,16 @@ class SkyLayerWallpaperService : WallpaperService() {
         private val coordinator = WallpaperEffectCoordinator()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+        /**
+         * Non-null while effect cycles are played back as pre-rendered video (API 29+). Null means
+         * the canvas engine draws them live: in the picker preview, on older devices, or after the
+         * video path failed on this device.
+         */
+        private var videoPresenter: VideoWallpaperPresenter? = null
+
         private var currentHolder: SurfaceHolder? = null
+        private var surfaceWidth: Int = 0
+        private var surfaceHeight: Int = 0
         private var snapshotJob: Job? = null
         private var thermalJob: Job? = null
         private var lastEffectDuration: EffectDuration? = null
@@ -105,11 +115,24 @@ class SkyLayerWallpaperService : WallpaperService() {
                 lastEffectDuration = initial.settings.effectDuration
                 renderer.updateSnapshot(initial)
             }
-            canvasEngine.start()
+            val clipStore = appContainer.effectClipStore
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isPreview && !clipStore.videoUnsupported) {
+                videoPresenter = VideoWallpaperPresenter(
+                    context = applicationContext,
+                    storage = appContainer.wallpaperStorage,
+                    clipStore = clipStore,
+                    onVideoUnavailable = { scope.launch { fallBackToLiveRendering() } }
+                ).also { presenter ->
+                    if (renderer.hasSnapshot()) presenter.updateSnapshot(renderer.currentSnapshot())
+                }
+            } else {
+                canvasEngine.start()
+            }
             appContainer.thermalMonitor.acquire()
             thermalJob = scope.launch {
                 appContainer.thermalMonitor.level.collect { level ->
                     canvasEngine.setThermalLevel(level)
+                    videoPresenter?.setThermalLevel(level)
                 }
             }
             if (!isPreview) {
@@ -155,6 +178,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                         lastEffectDuration != snapshot.settings.effectDuration
                     lastEffectDuration = snapshot.settings.effectDuration
                     renderer.updateSnapshot(snapshot)
+                    videoPresenter?.updateSnapshot(snapshot)
                     if (durationChanged) {
                         val action = coordinator.onDurationSettingChanged(
                             placement = resolvePlacement(),
@@ -185,22 +209,36 @@ class SkyLayerWallpaperService : WallpaperService() {
             super.onSurfaceCreated(holder)
             currentHolder = holder
             val frame = holder.surfaceFrame
-            canvasEngine.onSurfaceAvailable(holder, frame.width(), frame.height())
+            surfaceWidth = frame.width()
+            surfaceHeight = frame.height()
+            if (videoPresenter == null) {
+                canvasEngine.onSurfaceAvailable(holder, surfaceWidth, surfaceHeight)
+            }
+            // The video presenter waits for onSurfaceChanged, which always follows with the real size
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
-            if (holder === currentHolder) {
+            val sameHolder = holder === currentHolder
+            currentHolder = holder
+            surfaceWidth = width
+            surfaceHeight = height
+            val presenter = videoPresenter
+            if (presenter != null) {
+                presenter.onSurfaceChanged(holder, width, height)
+            } else if (sameHolder) {
                 canvasEngine.onSurfaceSizeChanged(width, height)
             } else {
-                currentHolder = holder
                 canvasEngine.onSurfaceAvailable(holder, width, height)
             }
         }
 
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             super.onSurfaceRedrawNeeded(holder)
-            if (holder !== currentHolder) {
+            val presenter = videoPresenter
+            if (presenter != null) {
+                presenter.onSurfaceRedrawNeeded()
+            } else if (holder !== currentHolder) {
                 currentHolder = holder
                 val frame = holder.surfaceFrame
                 canvasEngine.onSurfaceAvailable(holder, frame.width(), frame.height())
@@ -212,6 +250,7 @@ class SkyLayerWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
             currentHolder = null
+            videoPresenter?.onSurfaceDestroyed()
             canvasEngine.onSurfaceDestroyed()
         }
 
@@ -231,6 +270,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             if (visible) {
                 refreshPowerSaveState()
             }
+            videoPresenter?.setVisible(visible)
             canvasEngine.setVisible(visible)
         }
 
@@ -241,11 +281,40 @@ class SkyLayerWallpaperService : WallpaperService() {
             thermalJob?.cancel()
             appContainer.thermalMonitor.release()
             scope.cancel()
+            videoPresenter?.release()
+            videoPresenter = null
             canvasEngine.release()
             super.onDestroy()
         }
 
+        /**
+         * The video path turned out not to work on this device: hand the surface to the canvas
+         * engine for good. One-way, because a canvas producer never releases a surface.
+         */
+        private fun fallBackToLiveRendering() {
+            val presenter = videoPresenter ?: return
+            videoPresenter = null
+            presenter.release()
+            canvasEngine.start()
+            val holder = currentHolder
+            if (holder != null) {
+                canvasEngine.onSurfaceAvailable(holder, surfaceWidth, surfaceHeight)
+            }
+            canvasEngine.setVisible(engineVisible)
+            refreshPowerSaveState()
+            canvasEngine.requestRender()
+        }
+
         private fun applyEffectAction(action: EffectAction) {
+            val presenter = videoPresenter
+            if (presenter != null) {
+                when (action) {
+                    EffectAction.START -> presenter.startEffects()
+                    EffectAction.STOP -> presenter.stopEffects()
+                    EffectAction.NONE -> Unit
+                }
+                return
+            }
             when (action) {
                 EffectAction.START -> {
                     renderer.restartEffects()

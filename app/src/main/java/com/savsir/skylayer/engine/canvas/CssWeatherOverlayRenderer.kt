@@ -69,12 +69,14 @@ class CssWeatherOverlayRenderer(
     private val storage: WallpaperStorage,
     private val autoFadeEnabled: Boolean = false,
     private val usePreviewOverride: Boolean = false,
-    private val smoothPrecipitation: Boolean = false
+    private val smoothPrecipitation: Boolean = false,
+    /** Time source; replaced by a synthetic clock when frames are rendered offline. */
+    private val clockNs: () -> Long = System::nanoTime
 ) {
     private val snapshotRef = AtomicReference(SkyLayerSnapshot())
     private val snapshotReceived = AtomicBoolean(false)
 
-    private val cycleTracker = EffectCycleTracker()
+    private val cycleTracker = EffectCycleTracker(clockNs)
     @Volatile
     private var lowPowerHint: Boolean = false
     @Volatile
@@ -87,7 +89,7 @@ class CssWeatherOverlayRenderer(
     private val cloudBitmapRefs = arrayOfNulls<Bitmap>(CloudTone.entries.size * 2)
     private val fogBitmapRefs = arrayOfNulls<Bitmap>(4)
     private var renderedCycleGeneration: Int = 0
-    private val startTimeNs: Long = System.nanoTime()
+    private val startTimeNs: Long = clockNs()
     private var lastFrameNs: Long = startTimeNs
     private var animationTimeSeconds: Float = 0f
     private var smoothedEffectAlpha: Float = if (autoFadeEnabled) 0f else 1f
@@ -186,6 +188,8 @@ class CssWeatherOverlayRenderer(
 
     fun hasSnapshot(): Boolean = snapshotReceived.get()
 
+    fun currentSnapshot(): SkyLayerSnapshot = snapshotRef.get()
+
     fun restartEffects() {
         cycleTracker.restart()
     }
@@ -198,6 +202,36 @@ class CssWeatherOverlayRenderer(
     fun setPerformanceHints(lowPower: Boolean, thermalLevel: Int) {
         lowPowerHint = lowPower
         this.thermalLevel = thermalLevel
+    }
+
+    /**
+     * Blocks until the asynchronously baked cloud/fog textures of the current effect are ready.
+     * Offline rendering needs them from the very first frame; live rendering just fades them in.
+     */
+    internal fun awaitEffectAssets(timeoutMs: Long): Boolean {
+        val snapshot = snapshotRef.get()
+        val effectType = if (usePreviewOverride) snapshot.studioPreviewEffectType else snapshot.activeEffectType
+        val isDaylight = if (usePreviewOverride) snapshot.studioPreviewIsDaylight else snapshot.activeIsDaylight
+        val profile = profileFor(
+            effectType,
+            isDaylight,
+            snapshot.config.intensity,
+            snapshot.weather.windSpeedKmh.toFloat()
+        )
+        val fogBands = profile.fogBandCount.coerceAtMost(4)
+        val deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            var ready = true
+            for (layer in profile.cloudLayers) {
+                if (getOrRequestCloudBitmap(layer.tone, isDaylight) == null) ready = false
+            }
+            for (i in 0 until fogBands) {
+                if (getOrRequestFogBitmap(i % 2, isDaylight) == null) ready = false
+            }
+            if (ready) return true
+            if (System.nanoTime() >= deadlineNs) return false
+            Thread.sleep(15L)
+        }
     }
 
     fun recommendedFrameIntervalMs(lowPower: Boolean): Long {
@@ -263,7 +297,7 @@ class CssWeatherOverlayRenderer(
             )
         }
 
-        val nowNs = System.nanoTime()
+        val nowNs = clockNs()
         val dtSeconds = ((nowNs - lastFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.1f)
         lastFrameNs = nowNs
 

@@ -11,6 +11,7 @@ import com.savsir.skylayer.data.weather.OpenWeatherProvider
 import com.savsir.skylayer.data.weather.WeatherRepository
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.engine.ThermalMonitor
+import com.savsir.skylayer.engine.video.EffectClipStore
 import com.savsir.skylayer.segmentation.SubjectSegmenter
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import io.ktor.client.HttpClient
@@ -31,6 +32,7 @@ class SkyLayerContainer(context: Application) {
     val subjectSegmenter = SubjectSegmenter()
     val locationTracker = LocationTracker(context)
     val thermalMonitor = ThermalMonitor(context)
+    internal val effectClipStore by lazy { EffectClipStore(context, wallpaperStorage) }
 
     private val jsonConfig = Json {
         ignoreUnknownKeys = true
