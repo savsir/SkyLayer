@@ -68,7 +68,8 @@ class CssWeatherOverlayRenderer(
     private val context: Context,
     private val storage: WallpaperStorage,
     private val autoFadeEnabled: Boolean = false,
-    private val usePreviewOverride: Boolean = false
+    private val usePreviewOverride: Boolean = false,
+    private val smoothPrecipitation: Boolean = false
 ) {
     private val snapshotRef = AtomicReference(SkyLayerSnapshot())
     private val snapshotReceived = AtomicBoolean(false)
@@ -134,8 +135,7 @@ class CssWeatherOverlayRenderer(
     private var snowFlakeNightBitmap: Bitmap? = null
     private var starPinpointBitmap: Bitmap? = null
     private var moonDiscBitmap: Bitmap? = null
-    private var sunRayBitmapA: Bitmap? = null
-    private var sunRayBitmapB: Bitmap? = null
+    private var sunRayBitmap: Bitmap? = null
 
     // Reusable drawing primitives
     private val fastBlitPaint = Paint()
@@ -203,7 +203,7 @@ class CssWeatherOverlayRenderer(
     fun recommendedFrameIntervalMs(lowPower: Boolean): Long {
         val snapshot = snapshotRef.get()
         val effect = if (usePreviewOverride) snapshot.studioPreviewEffectType else snapshot.activeEffectType
-        return RenderPolicy.frameIntervalMs(effect, lowPower || lowPowerHint, thermalLevel)
+        return RenderPolicy.frameIntervalMs(effect, lowPower || lowPowerHint, thermalLevel, smoothPrecipitation)
     }
 
     /**
@@ -337,7 +337,8 @@ class CssWeatherOverlayRenderer(
             // Subtle nocturnal upper-sky tint for overcast, rain, storm, and snow at night
             shapePaint.shader = nightSkyAmbienceShader
             shapePaint.alpha = (255f * effectAlpha * (0.60f + 0.40f * cfg.intensity)).roundToInt().coerceIn(0, 255)
-            canvas.drawRect(0f, 0f, safeW.toFloat(), safeH.toFloat(), shapePaint)
+            // The gradient is fully transparent below NIGHT_AMBIENCE_END of the height; skip those pixels
+            canvas.drawRect(0f, 0f, safeW.toFloat(), safeH * NIGHT_AMBIENCE_END, shapePaint)
             shapePaint.shader = null
         }
 
@@ -537,29 +538,17 @@ class CssWeatherOverlayRenderer(
         val sunX = width * 0.08f
         val sunY = height * 0.03f
 
-        // Dual-harmonic rotating sun-rays fanning out across the full screen
+        // Slowly rotating sun-rays fanning out across the full screen. A single layer: the former
+        // counter-rotating second layer cost one more full-screen blend per frame.
         val rayRadius = hypot(width.toFloat(), height.toFloat()) * 0.90f
-        val rotA = (t * 0.64f) % 360f
-        val rotB = (-t * 0.42f) % 360f
+        val rot = (t * 0.64f) % 360f
 
-        sunRayBitmapA?.let { bmp ->
+        sunRayBitmap?.let { bmp ->
             if (!bmp.isRecycled) {
                 canvas.save()
-                canvas.rotate(rotA, sunX, sunY)
+                canvas.rotate(rot, sunX, sunY)
                 drawRect.set(sunX - rayRadius, sunY - rayRadius, sunX + rayRadius, sunY + rayRadius)
-                bitmapPaint.alpha = (210f * strength).roundToInt().coerceIn(0, 255)
-                canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
-                canvas.restore()
-            }
-        }
-
-        sunRayBitmapB?.let { bmp ->
-            if (!bmp.isRecycled) {
-                val rB = rayRadius * 0.92f
-                canvas.save()
-                canvas.rotate(rotB, sunX, sunY)
-                drawRect.set(sunX - rB, sunY - rB, sunX + rB, sunY + rB)
-                bitmapPaint.alpha = (165f * strength).roundToInt().coerceIn(0, 255)
+                bitmapPaint.alpha = (250f * strength).roundToInt().coerceIn(0, 255)
                 canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
                 canvas.restore()
             }
@@ -1164,11 +1153,8 @@ class CssWeatherOverlayRenderer(
         if (moonDiscBitmap == null || moonDiscBitmap?.isRecycled == true) {
             moonDiscBitmap = bakeMoonBitmap()
         }
-        if (sunRayBitmapA == null || sunRayBitmapA?.isRecycled == true) {
-            sunRayBitmapA = bakeSunRayBitmap(warmAlpha = 52)
-        }
-        if (sunRayBitmapB == null || sunRayBitmapB?.isRecycled == true) {
-            sunRayBitmapB = bakeSunRayBitmap(warmAlpha = 38)
+        if (sunRayBitmap == null || sunRayBitmap?.isRecycled == true) {
+            sunRayBitmap = bakeSunRayBitmap(warmAlpha = 52)
         }
     }
 
@@ -1279,7 +1265,7 @@ class CssWeatherOverlayRenderer(
                 Color.argb(22, 16, 28, 58),
                 Color.argb(0, 16, 28, 58)
             ),
-            floatArrayOf(0f, 0.42f, 0.85f),
+            floatArrayOf(0f, 0.42f, NIGHT_AMBIENCE_END),
             Shader.TileMode.CLAMP
         )
     }
@@ -1509,10 +1495,8 @@ class CssWeatherOverlayRenderer(
         starPinpointBitmap = null
         moonDiscBitmap?.recycle()
         moonDiscBitmap = null
-        sunRayBitmapA?.recycle()
-        sunRayBitmapA = null
-        sunRayBitmapB?.recycle()
-        sunRayBitmapB = null
+        sunRayBitmap?.recycle()
+        sunRayBitmap = null
         shaderCacheW = 0
         shaderCacheH = 0
     }
@@ -1521,6 +1505,7 @@ class CssWeatherOverlayRenderer(
         const val FADE_START_DELAY_SECONDS = 0.50f
         const val FADE_IN_SECONDS = 0.35f
         const val FADE_OUT_SECONDS = 0.80f
+        private const val NIGHT_AMBIENCE_END = 0.85f
         const val MIN_WALLPAPER_SCALE = 1f
         const val MAX_WALLPAPER_SCALE = 3.5f
 

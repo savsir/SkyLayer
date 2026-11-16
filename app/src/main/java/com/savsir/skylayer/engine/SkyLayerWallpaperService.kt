@@ -40,7 +40,8 @@ class SkyLayerWallpaperService : WallpaperService() {
             context = applicationContext,
             storage = appContainer.wallpaperStorage,
             autoFadeEnabled = true,
-            usePreviewOverride = false
+            usePreviewOverride = false,
+            smoothPrecipitation = true
         )
         private val canvasEngine = CanvasWallpaperEngine(renderer)
         private val coordinator = WallpaperEffectCoordinator()
