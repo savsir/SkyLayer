@@ -14,6 +14,7 @@ import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import java.io.File
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 /**
@@ -189,6 +190,8 @@ internal class EffectClipBaker(
         private const val LEAD_IN_START_NS = LEAD_IN_MS * 1_000_000L
         private const val TAIL_FRAMES = 3
         private const val MAX_FRAMES = FPS * 15
+        /** 128 bits of the SHA-256 digest: collision-free in practice, short as a file name. */
+        private const val CLIP_KEY_BYTES = 16
 
         /** Generous on purpose: visual parity with the live renderer matters more than file size. */
         private fun bitRateFor(width: Int, height: Int): Int =
@@ -229,7 +232,10 @@ internal class EffectClipBaker(
                 width,
                 height
             )
-            return Integer.toHexString(parts.joinToString("|").hashCode())
+            // A 32-bit hashCode could map two different configurations to the same clip file
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(parts.joinToString("|").toByteArray(Charsets.UTF_8))
+            return digest.take(CLIP_KEY_BYTES).joinToString("") { "%02x".format(it) }
         }
     }
 }

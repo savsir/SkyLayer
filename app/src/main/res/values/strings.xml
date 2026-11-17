@@ -35,6 +35,9 @@
     <string name="studio_weather_updated_just_now">Updated just now</string>
     <string name="studio_weather_updated_at">Updated %1$s</string>
     <string name="studio_temperature_celsius">%1$d°C</string>
+    <string name="studio_temperature_unknown">--°</string>
+    <string name="studio_weather_stale_format">%1$s · outdated</string>
+    <string name="studio_owm_key_rejected">OpenWeatherMap rejected the API key; showing Open-Meteo data instead</string>
     <string name="studio_temperature_fahrenheit">%1$d°F</string>
 
     <string name="studio_location_permission_needed">Location access helps match your local weather</string>

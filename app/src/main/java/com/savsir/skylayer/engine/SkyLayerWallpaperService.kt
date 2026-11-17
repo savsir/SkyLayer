@@ -138,7 +138,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                 this@SkyLayerWallpaperService,
                 powerSaveReceiver,
                 IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                ContextCompat.RECEIVER_EXPORTED
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
             val screenFilter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -149,7 +149,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                 this@SkyLayerWallpaperService,
                 screenStateReceiver,
                 screenFilter,
-                ContextCompat.RECEIVER_EXPORTED
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
 
             applyEffectAction(

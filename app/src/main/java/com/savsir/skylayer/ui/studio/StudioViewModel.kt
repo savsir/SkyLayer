@@ -21,6 +21,7 @@ import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +71,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private var citySearchJob: Job? = null
+    private var refreshJob: Job? = null
 
     val uiState: StateFlow<StudioUiState> = combine(
         container.preferences.snapshotFlow,
@@ -165,12 +167,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Latest request wins: a refresh started while another runs (e.g. right after a provider or
+     * city change) cancels the older one, so a stale result cannot end the spinner of the newer
+     * one or overwrite its data.
+     */
     fun refreshWeather() {
-        viewModelScope.launch {
-            transientState.update { it.copy(isRefreshingWeather = true, transientMessageRes = null) }
-            container.weatherRepository.refreshWeather()
-                .onSuccess {
-                    transientState.update { it.copy(isRefreshingWeather = false) }
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            transientState.update { it.copy(isRefreshingWeather = true) }
+            val result = container.weatherRepository.refreshWeather()
+            ensureActive()
+            result
+                .onSuccess { refresh ->
+                    transientState.update {
+                        it.copy(
+                            isRefreshingWeather = false,
+                            transientMessageRes = if (refresh.apiKeyRejected) {
+                                R.string.studio_owm_key_rejected
+                            } else {
+                                it.transientMessageRes
+                            }
+                        )
+                    }
                 }
                 .onFailure {
                     transientState.update {

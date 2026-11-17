@@ -6,6 +6,8 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -22,14 +24,21 @@ class OpenWeatherProvider(
         locationNameHint: String
     ): WeatherState {
         val apiKey = apiKeyProvider().trim()
-        require(apiKey.isNotEmpty()) { "OpenWeatherMap API key is missing" }
+        if (apiKey.isEmpty()) throw InvalidApiKeyException("OpenWeatherMap API key is missing")
 
-        val response: OpenWeatherResponse = httpClient.get("https://api.openweathermap.org/data/2.5/weather") {
+        val httpResponse = httpClient.get("https://api.openweathermap.org/data/2.5/weather") {
             parameter("lat", latitude)
             parameter("lon", longitude)
             parameter("appid", apiKey)
             parameter("units", "metric")
-        }.body()
+        }
+        // A rejected key answers 401 with an error object, which would otherwise surface as an
+        // unrelated JSON parsing error
+        if (httpResponse.status == HttpStatusCode.Unauthorized) {
+            throw InvalidApiKeyException("OpenWeatherMap rejected the API key")
+        }
+        check(httpResponse.status.isSuccess()) { "OpenWeatherMap returned ${httpResponse.status}" }
+        val response: OpenWeatherResponse = httpResponse.body()
 
         val conditionId = response.weather.firstOrNull()?.id ?: 800
         val windKmh = (response.wind?.speed ?: 0.0) * 3.6

@@ -5,7 +5,9 @@ import com.savsir.skylayer.data.location.LocationTracker
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.WeatherProviderType
-import com.savsir.skylayer.domain.model.WeatherState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 
 class WeatherRepository(
@@ -15,7 +17,11 @@ class WeatherRepository(
     private val openWeatherProvider: OpenWeatherProvider
 ) {
 
-    suspend fun refreshWeather(): Result<WeatherState> {
+    /**
+     * Fails with [LocationUnavailableException] when there is nothing to ask for, and with the
+     * provider's error otherwise. Cancellation is rethrown, never reported as a failure.
+     */
+    suspend fun refreshWeather(): Result<WeatherRefresh> {
         val snapshot = preferences.snapshotFlow.first()
         val settings = snapshot.settings
 
@@ -44,7 +50,10 @@ class WeatherRepository(
                     }
                 }
             }
-        } ?: return Result.failure(IllegalStateException("Location unavailable"))
+        } ?: run {
+            currentCoroutineContext().ensureActive()
+            return Result.failure(LocationUnavailableException())
+        }
 
         val (lat, lon, nameHint) = coords
 
@@ -53,23 +62,31 @@ class WeatherRepository(
             WeatherProviderType.OPEN_METEO -> openMeteoProvider
         }
 
+        var apiKeyRejected = false
         val fetched = runCatching {
             primaryProvider.fetchCurrentWeather(lat, lon, nameHint)
         }.recoverCatching { primaryError ->
+            if (primaryError is CancellationException) throw primaryError
             if (primaryProvider.providerType == WeatherProviderType.OPEN_WEATHER_MAP) {
+                apiKeyRejected = primaryError is InvalidApiKeyException
                 openMeteoProvider.fetchCurrentWeather(lat, lon, nameHint)
             } else {
                 throw primaryError
             }
         }
+        // runCatching also catches cancellation; it must not turn into a "weather error"
+        (fetched.exceptionOrNull() as? CancellationException)?.let { throw it }
 
-        return fetched.onSuccess { state ->
+        return fetched.map { state ->
             preferences.saveWeatherState(state)
+            WeatherRefresh(state = state, apiKeyRejected = apiKeyRejected)
         }
     }
 
-    suspend fun searchCities(query: String, languageTag: String): Result<List<CitySearchResult>> =
-        runCatching {
-            openMeteoProvider.searchCities(query, languageTag)
-        }
+    suspend fun searchCities(query: String, languageTag: String): Result<List<CitySearchResult>> {
+        val result = runCatching { openMeteoProvider.searchCities(query, languageTag) }
+        // A search replaced by newer typing is cancelled; that must not show "search failed"
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        return result
+    }
 }

@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.domain.model.SyncInterval
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class WeatherSyncWorker(
@@ -21,7 +22,11 @@ class WeatherSyncWorker(
         val container = (applicationContext as SkyLayerApp).container
         return container.weatherRepository.refreshWeather().fold(
             onSuccess = { Result.success() },
-            onFailure = { Result.retry() }
+            onFailure = { error ->
+                // Only network trouble is worth an early retry. Without a location (no permission,
+                // no city) retrying cannot help; the next periodic run tries again anyway.
+                if (error is IOException) Result.retry() else Result.failure()
+            }
         )
     }
 

@@ -437,6 +437,9 @@ fun StudioScreen(
     }
 }
 
+/** Weather older than this many sync intervals is marked as outdated in the pill. */
+private const val STALE_AFTER_MISSED_SYNCS = 3
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WeatherStatusPill(
@@ -449,12 +452,26 @@ private fun WeatherStatusPill(
     val activeEffect = snapshot.studioPreviewEffectType
     val weather = snapshot.weather
     val tempC = weather.temperatureCelsius
-    val tempText = when (snapshot.settings.temperatureUnit) {
-        TemperatureUnit.CELSIUS -> stringResource(R.string.studio_temperature_celsius, tempC.roundToInt())
-        TemperatureUnit.FAHRENHEIT -> {
+    // Never fetched: the stored values are only placeholders, so do not present them as weather
+    val hasWeatherData = weather.updatedAtMillis > 0L
+    // Several missed syncs in a row (offline, no location): say the data is old
+    val isStale = hasWeatherData &&
+        System.currentTimeMillis() - weather.updatedAtMillis >
+        snapshot.settings.syncInterval.minutes * STALE_AFTER_MISSED_SYNCS * 60_000L
+    val tempText = when {
+        !hasWeatherData -> stringResource(R.string.studio_temperature_unknown)
+        snapshot.settings.temperatureUnit == TemperatureUnit.CELSIUS ->
+            stringResource(R.string.studio_temperature_celsius, tempC.roundToInt())
+        else -> {
             val tempF = (tempC * 9.0 / 5.0 + 32.0).roundToInt()
             stringResource(R.string.studio_temperature_fahrenheit, tempF)
         }
+    }
+    val effectLabel = stringResource(activeEffect.labelRes)
+    val conditionText = if (isStale) {
+        stringResource(R.string.studio_weather_stale_format, effectLabel)
+    } else {
+        effectLabel
     }
 
     val locationLabel = weather.locationName.takeIf { it.isNotBlank() }
@@ -500,7 +517,11 @@ private fun WeatherStatusPill(
                     Text(
                         text = tempText,
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (hasWeatherData && !isStale) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
                 Row(
@@ -508,7 +529,7 @@ private fun WeatherStatusPill(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = stringResource(activeEffect.labelRes),
+                        text = conditionText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

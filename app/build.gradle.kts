@@ -68,10 +68,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Without a release keystore, release APKs are signed with the debug key so they can
-            // still be installed and tried locally. App bundles are what gets uploaded to Play, and
-            // a debug-signed upload could never be updated with the real key, so building one
-            // without the release keystore is refused below.
+            // Contributors and local builds have no release keystore: sign with the debug key so the
+            // APK can still be installed. APKs attached to a public release must use the maintainer's
+            // key (keystore.properties or SIGNING_* variables), or users cannot update them later.
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -107,17 +106,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-}
-
-// A release bundle is what gets uploaded to Play: never let one be debug-signed
-val requestsReleaseBundle = gradle.startParameter.taskNames.any {
-    it.contains("bundle", ignoreCase = true) && it.contains("release", ignoreCase = true)
-}
-if (requestsReleaseBundle && !hasReleaseSigning) {
-    throw GradleException(
-        "Release bundles need the release keystore: add keystore.properties " +
-            "(storeFile, storePassword, keyAlias, keyPassword) or the SIGNING_* environment variables."
-    )
 }
 
 kotlin {
