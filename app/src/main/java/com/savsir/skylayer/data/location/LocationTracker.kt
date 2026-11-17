@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -74,11 +75,26 @@ class LocationTracker(private val context: Context) {
             val geocoder = Geocoder(context, Locale.getDefault())
             runCatching {
                 val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    suspendCancellableCoroutine<List<Address>> { cont ->
-                        geocoder.getFromLocation(latitude, longitude, 1) { list ->
-                            if (cont.isActive) cont.resume(list)
+                    // The listener may never be called back at all; never wait for it forever
+                    withTimeoutOrNull(GEOCODE_TIMEOUT_MS) {
+                        suspendCancellableCoroutine<List<Address>> { cont ->
+                            geocoder.getFromLocation(
+                                latitude,
+                                longitude,
+                                1,
+                                object : Geocoder.GeocodeListener {
+                                    override fun onGeocode(addresses: MutableList<Address>) {
+                                        if (cont.isActive) cont.resume(addresses)
+                                    }
+
+                                    // Without this the default no-op left the caller suspended forever
+                                    override fun onError(errorMessage: String?) {
+                                        if (cont.isActive) cont.resume(emptyList())
+                                    }
+                                }
+                            )
                         }
-                    }
+                    }.orEmpty()
                 } else {
                     @Suppress("DEPRECATION")
                     geocoder.getFromLocation(latitude, longitude, 1).orEmpty()
@@ -90,4 +106,8 @@ class LocationTracker(private val context: Context) {
                     ?: ""
             }.getOrDefault("")
         }
+
+    private companion object {
+        const val GEOCODE_TIMEOUT_MS = 10_000L
+    }
 }

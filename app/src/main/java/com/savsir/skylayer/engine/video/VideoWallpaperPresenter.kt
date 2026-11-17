@@ -321,7 +321,8 @@ internal class VideoWallpaperPresenter(
             bitmap.recycle()
             stillPixels = pixels
         } finally {
-            renderer.release()
+            // Drew only on a software canvas, so its bitmaps can be freed right away
+            renderer.release(recycleBitmaps = true)
         }
     }
 

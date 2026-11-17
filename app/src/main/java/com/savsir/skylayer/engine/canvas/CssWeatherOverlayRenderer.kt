@@ -14,6 +14,8 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
+import android.util.Log
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.WeatherEffectType
@@ -953,9 +955,8 @@ class CssWeatherOverlayRenderer(
         cachedWallpaperVersion = version
         invalidateViewportCache()
 
-        rawWallpaperBitmap?.recycle()
+        // Previous frames may still be rendering on a hardware canvas: drop, never recycle
         rawWallpaperBitmap = null
-        rawSubjectCutoutBitmap?.recycle()
         rawSubjectCutoutBitmap = null
         rawCutoutOffsetX = 0
         rawCutoutOffsetY = 0
@@ -1056,9 +1057,9 @@ class CssWeatherOverlayRenderer(
             return
         }
 
+        // Replaced bitmaps are only dropped: earlier hardware-canvas frames may still read them
         if (!transformMatches || !wpValid) {
-            viewportWallpaperBitmap?.recycle()
-            viewportWallpaperBitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888).apply {
+            viewportWallpaperBitmap =Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888).apply {
                 val c = Canvas(this)
                 c.drawColor(Color.BLACK)
                 c.drawBitmap(wp, wallpaperMatrix, bitmapPaint)
@@ -1067,7 +1068,6 @@ class CssWeatherOverlayRenderer(
         }
 
         if (needsCutout && (!transformMatches || (!vpCutoutOffscreen && (viewportCutoutBitmap == null || viewportCutoutBitmap?.isRecycled == true)))) {
-            viewportCutoutBitmap?.recycle()
             viewportCutoutBitmap = null
             vpCutoutOffscreen = false
             val cutout = rawSubjectCutoutBitmap
@@ -1093,7 +1093,6 @@ class CssWeatherOverlayRenderer(
                 }
             }
         } else if (!needsCutout) {
-            viewportCutoutBitmap?.recycle()
             viewportCutoutBitmap = null
             vpCutoutOffscreen = false
         }
@@ -1106,10 +1105,13 @@ class CssWeatherOverlayRenderer(
         vpCacheOffY = offY
     }
 
-    private fun invalidateViewportCache() {
-        viewportWallpaperBitmap?.recycle()
+    /** [recycle] only when every frame was drawn on a software canvas (see [release]). */
+    private fun invalidateViewportCache(recycle: Boolean = false) {
+        if (recycle) {
+            viewportWallpaperBitmap?.recycle()
+            viewportCutoutBitmap?.recycle()
+        }
         viewportWallpaperBitmap = null
-        viewportCutoutBitmap?.recycle()
         viewportCutoutBitmap = null
         vpCutoutOffscreen = false
         vpCacheW = 0
@@ -1520,18 +1522,13 @@ class CssWeatherOverlayRenderer(
      * @param recycleBitmaps false when frames were drawn on a hardware canvas that may still be
      * rendering asynchronously on the RenderThread: recycling then would free pixels the
      * RenderThread is about to read (native crash). Dropping the references lets GC free them once
-     * HWUI is done with them.
+     * HWUI is done with them. Every live path (wallpaper surface, Compose preview, encoder) draws
+     * on a hardware canvas, so only a renderer that drew solely on software canvases may pass true.
      */
-    fun release(recycleBitmaps: Boolean = true) {
+    fun release(recycleBitmaps: Boolean = false) {
         cloudBitmapRefs.fill(null)
         fogBitmapRefs.fill(null)
-        if (recycleBitmaps) {
-            invalidateViewportCache()
-        } else {
-            viewportWallpaperBitmap = null
-            viewportCutoutBitmap = null
-            invalidateViewportCache()
-        }
+        invalidateViewportCache(recycle = recycleBitmaps)
 
         fun Bitmap?.drop() {
             if (recycleBitmaps) this?.recycle()
@@ -1866,38 +1863,54 @@ private object AtmosphericCache {
     private val pendingCloudBakes = HashSet<Pair<CloudTone, Boolean>>()
     private val pendingFogBakes = HashSet<Pair<Int, Boolean>>()
 
-    fun getOrRequestCloudBitmap(tone: CloudTone, isDaylight: Boolean): Bitmap? {
-        val key = tone to isDaylight
-        synchronized(lock) {
-            val existing = cloudBitmaps[key]
-            if (existing != null && !existing.isRecycled) return existing
-            if (!pendingCloudBakes.add(key)) return null
+    /** Failed bakes (e.g. out of memory) are not retried on every frame, only after a pause. */
+    private const val RETRY_AFTER_FAILURE_MS = 30_000L
+    private val failedAtMs = HashMap<Any, Long>()
+
+    fun getOrRequestCloudBitmap(tone: CloudTone, isDaylight: Boolean): Bitmap? =
+        getOrRequest(tone to isDaylight, cloudBitmaps, pendingCloudBakes) {
+            CloudBitmapBaker.bakeCloudBitmap(tone, isDaylight)
         }
-        bakeExecutor.execute {
-            val baked = CloudBitmapBaker.bakeCloudBitmap(tone, isDaylight)
-            synchronized(lock) {
-                pendingCloudBakes.remove(key)
-                cloudBitmaps[key]?.recycle()
-                cloudBitmaps[key] = baked
-            }
-        }
-        return null
-    }
 
     fun getOrRequestFogBitmap(variant: Int, isDaylight: Boolean): Bitmap? {
-        val key = variant to isDaylight
-        synchronized(lock) {
-            val existing = fogBitmaps[key]
-            if (existing != null && !existing.isRecycled) return existing
-            if (!pendingFogBakes.add(key)) return null
-        }
         val seed = if (variant == 0) 211 else 337
+        return getOrRequest(variant to isDaylight, fogBitmaps, pendingFogBakes) {
+            CloudBitmapBaker.bakeFogBitmap(isDaylight, seed = seed)
+        }
+    }
+
+    private fun <K : Any> getOrRequest(
+        key: K,
+        cache: HashMap<K, Bitmap>,
+        pending: HashSet<K>,
+        bake: () -> Bitmap
+    ): Bitmap? {
+        synchronized(lock) {
+            val existing = cache[key]
+            if (existing != null && !existing.isRecycled) return existing
+            val failedAt = failedAtMs[key]
+            if (failedAt != null && SystemClock.elapsedRealtime() - failedAt < RETRY_AFTER_FAILURE_MS) return null
+            if (!pending.add(key)) return null
+        }
         bakeExecutor.execute {
-            val baked = CloudBitmapBaker.bakeFogBitmap(isDaylight, seed = seed)
-            synchronized(lock) {
-                pendingFogBakes.remove(key)
-                fogBitmaps[key]?.recycle()
-                fogBitmaps[key] = baked
+            // An exception escaping this task would kill the whole process
+            var baked: Bitmap? = null
+            try {
+                baked = bake()
+            } catch (t: Throwable) {
+                Log.w("SkyLayerAtmo", "atmosphere bake failed for $key", t)
+            } finally {
+                val result = baked
+                synchronized(lock) {
+                    pending.remove(key)
+                    if (result != null) {
+                        // The old bitmap may still be in use by a hardware canvas: drop, never recycle
+                        cache[key] = result
+                        failedAtMs.remove(key)
+                    } else {
+                        failedAtMs[key] = SystemClock.elapsedRealtime()
+                    }
+                }
             }
         }
         return null

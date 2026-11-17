@@ -172,7 +172,11 @@ class CanvasWallpaperEngine(
             thread = null
         }
         vsyncGate.release()
-        renderer.release()
+        // If the render thread is still drawing after the join timeout, leave the renderer alone
+        // (the GC frees it later) instead of tearing it down under that thread.
+        if (worker == null || !worker.isAlive) {
+            renderer.release()
+        }
     }
 
     private companion object {
