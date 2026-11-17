@@ -1503,33 +1503,49 @@ class CssWeatherOverlayRenderer(
         outMatrix.postTranslate(dx, dy)
     }
 
-    fun release() {
+    /**
+     * @param recycleBitmaps false when frames were drawn on a hardware canvas that may still be
+     * rendering asynchronously on the RenderThread: recycling then would free pixels the
+     * RenderThread is about to read (native crash). Dropping the references lets GC free them once
+     * HWUI is done with them.
+     */
+    fun release(recycleBitmaps: Boolean = true) {
         cloudBitmapRefs.fill(null)
         fogBitmapRefs.fill(null)
-        invalidateViewportCache()
+        if (recycleBitmaps) {
+            invalidateViewportCache()
+        } else {
+            viewportWallpaperBitmap = null
+            viewportCutoutBitmap = null
+            invalidateViewportCache()
+        }
 
-        rawWallpaperBitmap?.recycle()
+        fun Bitmap?.drop() {
+            if (recycleBitmaps) this?.recycle()
+        }
+
+        rawWallpaperBitmap.drop()
         rawWallpaperBitmap = null
-        rawSubjectCutoutBitmap?.recycle()
+        rawSubjectCutoutBitmap.drop()
         rawSubjectCutoutBitmap = null
         rawCutoutOffsetX = 0
         rawCutoutOffsetY = 0
         hasSubjectCutout = false
         cachedWallpaperVersion = -1L
 
-        rainNeedleDayBitmap?.recycle()
+        rainNeedleDayBitmap.drop()
         rainNeedleDayBitmap = null
-        rainNeedleNightBitmap?.recycle()
+        rainNeedleNightBitmap.drop()
         rainNeedleNightBitmap = null
-        snowFlakeDayBitmap?.recycle()
+        snowFlakeDayBitmap.drop()
         snowFlakeDayBitmap = null
-        snowFlakeNightBitmap?.recycle()
+        snowFlakeNightBitmap.drop()
         snowFlakeNightBitmap = null
-        starPinpointBitmap?.recycle()
+        starPinpointBitmap.drop()
         starPinpointBitmap = null
-        moonDiscBitmap?.recycle()
+        moonDiscBitmap.drop()
         moonDiscBitmap = null
-        sunRayBitmap?.recycle()
+        sunRayBitmap.drop()
         sunRayBitmap = null
         shaderCacheW = 0
         shaderCacheH = 0

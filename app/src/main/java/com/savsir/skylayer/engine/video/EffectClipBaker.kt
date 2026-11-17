@@ -100,7 +100,9 @@ internal class EffectClipBaker(
             runCatching { codec.stop() }
             runCatching { codec.release() }
             runCatching { inputSurface?.release() }
-            renderer.release()
+            // Hardware canvas frames are rendered asynchronously on the RenderThread; recycling the
+            // bitmaps here would free pixels it may still read and crash the whole process.
+            renderer.release(recycleBitmaps = false)
         }
 
         check(drain.encodedFrames > 0) { "Encoder produced no frames" }
