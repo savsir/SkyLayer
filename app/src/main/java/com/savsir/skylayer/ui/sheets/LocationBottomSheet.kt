@@ -57,10 +57,12 @@ fun LocationBottomSheet(
     hasSearched: Boolean,
     searchFailed: Boolean,
     hasLocationPermission: Boolean,
+    hasBackgroundLocationPermission: Boolean,
     onDismiss: () -> Unit,
     onUseGps: () -> Unit,
     onUseManualCity: () -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onRequestBackgroundLocationPermission: () -> Unit,
     onQueryChange: (String, String) -> Unit,
     onSelectCity: (CitySearchResult) -> Unit
 ) {
@@ -144,6 +146,37 @@ fun LocationBottomSheet(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(text = stringResource(R.string.sheet_location_use_gps))
+                }
+            }
+
+            // In-app explanation shown before the system request, as the platform requires
+            AnimatedVisibility(
+                visible = selectedMode == LocationMode.GPS &&
+                    hasLocationPermission &&
+                    !hasBackgroundLocationPermission
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.sheet_location_background_title),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = stringResource(R.string.sheet_location_background_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = onRequestBackgroundLocationPermission,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(text = stringResource(R.string.sheet_location_background_allow))
+                    }
                 }
             }
 

@@ -90,6 +90,7 @@ fun StudioScreen(
     onPickWallpaper: () -> Unit,
     onApplyWallpaper: () -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onRequestBackgroundLocationPermission: () -> Unit,
     viewModel: StudioViewModel
 ) {
     val context = LocalContext.current
@@ -402,10 +403,12 @@ fun StudioScreen(
                 hasSearched = transient.hasSearchedCities,
                 searchFailed = transient.citySearchFailed,
                 hasLocationPermission = transient.hasLocationPermission,
+                hasBackgroundLocationPermission = transient.hasBackgroundLocationPermission,
                 onDismiss = { viewModel.closeSheet() },
                 onUseGps = { viewModel.setLocationModeGps() },
                 onUseManualCity = { viewModel.setLocationModeManual() },
                 onRequestLocationPermission = onRequestLocationPermission,
+                onRequestBackgroundLocationPermission = onRequestBackgroundLocationPermission,
                 onQueryChange = { q, lang -> viewModel.onCityQueryChanged(q, lang) },
                 onSelectCity = { viewModel.selectManualCity(it) }
             )

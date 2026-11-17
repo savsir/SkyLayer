@@ -5,8 +5,10 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,6 +44,20 @@ class MainActivity : AppCompatActivity() {
         viewModel.onLocationPermissionResult(granted)
     }
 
+    private val backgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshPermissionState()
+        // After repeated denials the system stops asking and answers "denied" at once; the
+        // permission can then only be changed on the app's settings page.
+        if (!granted &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        ) {
+            openAppSettings()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -59,6 +75,7 @@ class MainActivity : AppCompatActivity() {
                     onRequestLocationPermission = {
                         locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     },
+                    onRequestBackgroundLocationPermission = { requestBackgroundLocation() },
                     viewModel = viewModel
                 )
             }
@@ -67,7 +84,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.refreshPermissionState()
         checkAndRestoreWallpaperAfterReinstall()
+    }
+
+    /**
+     * Must follow the foreground grant. On API 30+ the system shows no dialog for this permission
+     * but opens its location settings page, where the user picks "Allow all the time".
+     */
+    private fun requestBackgroundLocation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+
+    private fun openAppSettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            )
+        }
     }
 
     private fun checkAndRestoreWallpaperAfterReinstall() {

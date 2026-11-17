@@ -24,9 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 class SkyLayerWallpaperService : WallpaperService() {
 
@@ -106,15 +104,9 @@ class SkyLayerWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
-            runCatching {
-                val initial = runBlocking(Dispatchers.IO) {
-                    appContainer.preferences.snapshotFlow.first()
-                }
-                batteryAdaptiveEnabled = initial.config.batterySaverAdaptive
-                replayOnHomeReturn = initial.settings.replayOnHomeReturn
-                lastEffectDuration = initial.settings.effectDuration
-                renderer.updateSnapshot(initial)
-            }
+            // Settings arrive through snapshotJob below instead of a blocking read on the main
+            // thread; until then the canvas engine waits (renderer.hasSnapshot) and the video
+            // presenter shows nothing.
             val clipStore = appContainer.effectClipStore
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isPreview && !clipStore.videoUnsupported) {
                 videoPresenter = VideoWallpaperPresenter(
@@ -122,9 +114,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                     storage = appContainer.wallpaperStorage,
                     clipStore = clipStore,
                     onVideoUnavailable = { scope.launch { fallBackToLiveRendering() } }
-                ).also { presenter ->
-                    if (renderer.hasSnapshot()) presenter.updateSnapshot(renderer.currentSnapshot())
-                }
+                )
             } else {
                 canvasEngine.start()
             }
@@ -378,7 +368,9 @@ class SkyLayerWallpaperService : WallpaperService() {
 
         private fun refreshPowerSaveState() {
             val isPowerSave = powerManager?.isPowerSaveMode == true
-            canvasEngine.setLowPowerMode(batteryAdaptiveEnabled && isPowerSave)
+            val lowPower = batteryAdaptiveEnabled && isPowerSave
+            canvasEngine.setLowPowerMode(lowPower)
+            videoPresenter?.setLowPowerMode(lowPower)
         }
     }
 }

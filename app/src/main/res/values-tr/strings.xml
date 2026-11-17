@@ -92,6 +92,9 @@
     <string name="sheet_location_current_coords">Koordinatlar: %1$.2f, %2$.2f</string>
     <string name="sheet_location_use_gps">Mevcut GPS Konumunu Kullan</string>
     <string name="sheet_location_city_format">%1$s, %2$s</string>
+    <string name="sheet_location_background_title">Konumu arka planda güncelle</string>
+    <string name="sheet_location_background_desc">\"Her zaman izin ver\" erişimi olmadan SkyLayer konumu yalnızca uygulama açıkken güncelleyebilir; duvar kağıdı son bilinen konumun hava durumunu göstermeye devam eder.</string>
+    <string name="sheet_location_background_allow">Her zaman izin ver</string>
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Ayarlar</string>

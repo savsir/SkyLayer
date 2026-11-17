@@ -42,6 +42,7 @@ data class StudioTransientState(
     val isSegmenting: Boolean = false,
     val isRefreshingWeather: Boolean = false,
     val hasLocationPermission: Boolean = false,
+    val hasBackgroundLocationPermission: Boolean = false,
     val activeSheet: StudioSheet? = null,
     @param:StringRes val transientMessageRes: Int? = null,
     val cityQuery: String = "",
@@ -63,7 +64,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val transientState = MutableStateFlow(
         StudioTransientState(
-            hasLocationPermission = container.locationTracker.hasLocationPermission()
+            hasLocationPermission = container.locationTracker.hasLocationPermission(),
+            hasBackgroundLocationPermission = container.locationTracker.hasBackgroundLocationPermission()
         )
     )
 
@@ -94,34 +96,53 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onLocationPermissionResult(granted: Boolean) {
-        transientState.update { it.copy(hasLocationPermission = granted) }
+        refreshPermissionState()
         if (granted) {
             setLocationModeGps()
+        }
+    }
+
+    /**
+     * Re-reads the location permissions. Called on every resume as well, because the background
+     * permission is granted on the system settings page (API 30+) or revoked there at any time.
+     */
+    fun refreshPermissionState() {
+        val tracker = container.locationTracker
+        transientState.update {
+            it.copy(
+                hasLocationPermission = tracker.hasLocationPermission(),
+                hasBackgroundLocationPermission = tracker.hasBackgroundLocationPermission()
+            )
         }
     }
 
     fun onWallpaperPicked(uri: Uri) {
         viewModelScope.launch {
             transientState.update { it.copy(isSegmenting = true, transientMessageRes = null) }
+            val storage = container.wallpaperStorage
             runCatching {
-                val imported = container.wallpaperStorage.importWallpaperFromUri(uri)
+                val imported = storage.importWallpaperFromUri(uri)
                 val segmentation = container.subjectSegmenter.extractSubjectMask(imported.bitmap)
                 val maskPath = if (segmentation.hasSubject && segmentation.maskBitmap != null) {
-                    container.wallpaperStorage.saveSubjectMask(segmentation.maskBitmap)
+                    storage.saveSubjectMask(segmentation.maskBitmap)
                 } else {
-                    container.wallpaperStorage.clearSubjectMask()
                     null
                 }
                 imported.bitmap.recycle()
                 segmentation.maskBitmap?.recycle()
 
+                // The new image and mask become visible together, in one preferences write
                 container.preferences.updateWallpaperAssets(
                     wallpaperPath = imported.wallpaperPath,
                     maskPath = maskPath,
-                    hasSubjectMask = segmentation.hasSubject,
+                    hasSubjectMask = maskPath != null,
                     seedColorInt = imported.seedColorInt
                 )
-                segmentation.hasSubject
+                maskPath != null
+            }.also {
+                // Success: drops the previous wallpaper. Failure: drops the half-written import.
+                val config = container.preferences.snapshotFlow.first().config
+                runCatching { storage.deleteUnusedFiles(setOf(config.wallpaperPath, config.maskPath)) }
             }.onSuccess { hasSubject ->
                 transientState.update {
                     it.copy(

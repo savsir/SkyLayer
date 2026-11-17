@@ -92,6 +92,9 @@
     <string name="sheet_location_current_coords">Coordinates: %1$.2f, %2$.2f</string>
     <string name="sheet_location_use_gps">Use Current GPS Location</string>
     <string name="sheet_location_city_format">%1$s, %2$s</string>
+    <string name="sheet_location_background_title">Update location in the background</string>
+    <string name="sheet_location_background_desc">Without \"Allow all the time\" access, SkyLayer can only update your location while the app is open, and the wallpaper keeps showing the weather for the last known place.</string>
+    <string name="sheet_location_background_allow">Allow all the time</string>
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Settings</string>

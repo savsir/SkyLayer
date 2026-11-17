@@ -44,6 +44,19 @@ class LocationTracker(private val context: Context) {
         return coarse || fine
     }
 
+    /**
+     * Whether the location can also be read while the app is closed (the periodic weather sync).
+     * Before API 29 the foreground permission already covers that.
+     */
+    fun hasBackgroundLocationPermission(): Boolean {
+        if (!hasLocationPermission()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(): ResolvedLocation? {
         if (!hasLocationPermission()) return null

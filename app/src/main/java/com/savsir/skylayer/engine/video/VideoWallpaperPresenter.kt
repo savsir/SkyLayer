@@ -58,6 +58,7 @@ internal class VideoWallpaperPresenter(
     private var visible = false
     private var hiddenSinceMs = 0L
     private var thermalLevel = RenderPolicy.THERMAL_NORMAL
+    private var lowPower = false
 
     private var stillPixels: ByteBuffer? = null
     private var stillKey: String? = null
@@ -131,6 +132,18 @@ internal class VideoWallpaperPresenter(
         handler.post {
             thermalLevel = level
             evaluate()
+        }
+    }
+
+    /**
+     * Battery Saver with the adaptive setting on: clips keep playing, but the compositor is asked
+     * for 30 fps (the same cap the live renderer applies) so the panel can refresh less often.
+     */
+    fun setLowPowerMode(enabled: Boolean) {
+        handler.post {
+            if (lowPower == enabled) return@post
+            lowPower = enabled
+            if (player != null) surfaceOrNull()?.let { setFrameRate(it, playbackFrameRate()) }
         }
     }
 
@@ -410,9 +423,12 @@ internal class VideoWallpaperPresenter(
     }
 
     private fun beginPlayback(mp: MediaPlayer, surface: Surface) {
-        setFrameRate(surface, EffectClipBaker.FPS.toFloat())
+        setFrameRate(surface, playbackFrameRate())
         runCatching { mp.start() }.onFailure { onPlayerFailure("start failed") }
     }
+
+    private fun playbackFrameRate(): Float =
+        if (lowPower) LOW_POWER_FPS else EffectClipBaker.FPS.toFloat()
 
     private fun onPlayerFailure(reason: String) {
         cycleActive = false
@@ -474,6 +490,7 @@ internal class VideoWallpaperPresenter(
         const val TAG = "SkyLayerVideo"
         const val RESTART_DEBOUNCE_MS = EffectCycleTracker.RESTART_DEBOUNCE_NS / 1_000_000L
         const val PREBAKE_DELAY_MS = 1_500L
+        const val LOW_POWER_FPS = 30f
         /** Typical time between asking the player to start and its first frame. */
         const val PLAYER_STARTUP_MS = 40L
         const val SEEK_THRESHOLD_MS = 80L

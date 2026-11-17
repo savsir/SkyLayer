@@ -25,17 +25,17 @@ class WallpaperStorage(private val context: Context) {
     private val wallpaperDir: File
         get() = File(context.filesDir, "wallpapers").apply { mkdirs() }
 
-    val wallpaperFile: File
-        get() = File(wallpaperDir, "active_wallpaper.jpg")
-
-    val maskFile: File
-        get() = File(wallpaperDir, "subject_mask.png")
+    /*
+     * Every import gets new file names, written via a temp file and a rename. The files in use
+     * (whose paths are in the preferences) are therefore never touched by a later import; an import
+     * that fails half way only leaves unreferenced files, which [deleteUnusedFiles] removes.
+     */
 
     suspend fun importWallpaperFromUri(uri: Uri, maxDimensionPx: Int = 2560): StoredWallpaperResult =
         withContext(Dispatchers.IO) {
             val decoded = decodeDownsampledBitmap(uri, maxDimensionPx)
-            val destFile = wallpaperFile
-            FileOutputStream(destFile).use { out ->
+            val destFile = newFile(prefix = "wallpaper_", suffix = ".jpg")
+            writeAtomically(destFile) { out ->
                 decoded.compress(Bitmap.CompressFormat.JPEG, 93, out)
             }
             val palette = Palette.from(decoded).generate()
@@ -51,16 +51,36 @@ class WallpaperStorage(private val context: Context) {
         }
 
     suspend fun saveSubjectMask(maskBitmap: Bitmap): String = withContext(Dispatchers.IO) {
-        val destFile = maskFile
-        FileOutputStream(destFile).use { out ->
+        val destFile = newFile(prefix = "mask_", suffix = ".png")
+        writeAtomically(destFile) { out ->
             maskBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
         destFile.absolutePath
     }
 
-    suspend fun clearSubjectMask() = withContext(Dispatchers.IO) {
-        if (maskFile.exists()) {
-            maskFile.delete()
+    /**
+     * Deletes every stored wallpaper and mask except [keepPaths]. Call it only once the
+     * preferences point at the files to keep. Temp files of a write still under way are left alone.
+     */
+    suspend fun deleteUnusedFiles(keepPaths: Set<String?>) = withContext(Dispatchers.IO) {
+        wallpaperDir.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(TMP_SUFFIX) && it.absolutePath !in keepPaths }
+            ?.forEach { it.delete() }
+    }
+
+    private fun newFile(prefix: String, suffix: String): File =
+        File(wallpaperDir, "$prefix${System.currentTimeMillis()}_${System.nanoTime() % 1_000_000}$suffix")
+
+    private fun writeAtomically(dest: File, write: (FileOutputStream) -> Boolean) {
+        val tmp = File(dest.parentFile, dest.name + TMP_SUFFIX)
+        try {
+            FileOutputStream(tmp).use { out ->
+                check(write(out)) { "Could not encode ${dest.name}" }
+                out.fd.sync()
+            }
+            check(tmp.renameTo(dest)) { "Could not move ${dest.name} into place" }
+        } finally {
+            tmp.delete()
         }
     }
 
@@ -118,5 +138,9 @@ class WallpaperStorage(private val context: Context) {
         )
         if (scaled !== raw) raw.recycle()
         return scaled
+    }
+
+    private companion object {
+        const val TMP_SUFFIX = ".tmp"
     }
 }

@@ -1,6 +1,9 @@
 package com.savsir.skylayer.engine.video
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.savsir.skylayer.BuildConfig
 import com.savsir.skylayer.data.local.WallpaperStorage
@@ -29,16 +32,26 @@ internal class EffectClipStore(
 
     /**
      * Set once video playback proved unusable on this device; engines then draw live instead.
-     * Persisted, because a native crash during a bake (which no try/catch can see) would otherwise
-     * retry the same bake on every process start and crash-loop the app.
+     * Persisted for native crashes during a bake (which no try/catch can see and which would
+     * otherwise crash-loop the app) and for failures that keep coming back across processes.
      */
     @Volatile
     var videoUnsupported: Boolean = detectUnsupported()
         private set
 
+    /**
+     * Turns the video path off for the rest of this process. It is only persisted once it failed
+     * in [MAX_FAILED_SESSIONS] separate processes without a successful bake in between, so a
+     * transient problem (surface race, memory pressure) does not disable it until the next update.
+     */
     fun markVideoUnsupported() {
+        if (videoUnsupported) return
         videoUnsupported = true
-        prefs.edit().putBoolean(KEY_UNSUPPORTED, true).apply()
+        val failedSessions = prefs.getInt(KEY_FAILED_SESSIONS, 0) + 1
+        prefs.edit()
+            .putInt(KEY_FAILED_SESSIONS, failedSessions)
+            .putBoolean(KEY_UNSUPPORTED, failedSessions >= MAX_FAILED_SESSIONS)
+            .apply()
     }
 
     private fun detectUnsupported(): Boolean {
@@ -49,19 +62,52 @@ internal class EffectClipStore(
                 .putInt(KEY_CHECKED_VERSION, versionCode)
                 .putBoolean(KEY_UNSUPPORTED, false)
                 .putBoolean(KEY_BAKE_IN_PROGRESS, false)
+                .putInt(KEY_FAILED_SESSIONS, 0)
+                .putInt(KEY_UNEXPLAINED_BAKE_DEATHS, 0)
                 .commit()
             return false
         }
         if (prefs.getBoolean(KEY_BAKE_IN_PROGRESS, false)) {
-            // The previous process died in the middle of a bake
-            Log.w(TAG, "previous clip bake crashed the process; using live rendering")
-            prefs.edit()
-                .putBoolean(KEY_BAKE_IN_PROGRESS, false)
-                .putBoolean(KEY_UNSUPPORTED, true)
-                .commit()
-            return true
+            // The previous process died in the middle of a bake. That is only proof of a crash if
+            // the platform says so; being killed (low memory, force stop, update) is not.
+            val editor = prefs.edit().putBoolean(KEY_BAKE_IN_PROGRESS, false)
+            val disable = when (previousProcessCrashed()) {
+                true -> true
+                false -> false
+                null -> {
+                    // Exit reason unknown (API < 30): a real crash repeats, a kill rarely does
+                    val deaths = prefs.getInt(KEY_UNEXPLAINED_BAKE_DEATHS, 0) + 1
+                    editor.putInt(KEY_UNEXPLAINED_BAKE_DEATHS, deaths)
+                    deaths >= MAX_UNEXPLAINED_BAKE_DEATHS
+                }
+            }
+            if (disable) {
+                Log.w(TAG, "previous clip bake crashed the process; using live rendering")
+                editor.putBoolean(KEY_UNSUPPORTED, true)
+            }
+            editor.commit()
+            if (disable) return true
         }
         return prefs.getBoolean(KEY_UNSUPPORTED, false)
+    }
+
+    /** @return whether the last process exit was a crash, or null when the platform cannot tell. */
+    private fun previousProcessCrashed(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+        val reason = runCatching {
+            am.getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull()?.reason
+        }.getOrNull() ?: return null
+        return reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+            reason == ApplicationExitInfo.REASON_CRASH
+    }
+
+    private fun onBakeSucceeded() {
+        if (prefs.getInt(KEY_FAILED_SESSIONS, 0) == 0 && prefs.getInt(KEY_UNEXPLAINED_BAKE_DEATHS, 0) == 0) return
+        prefs.edit()
+            .putInt(KEY_FAILED_SESSIONS, 0)
+            .putInt(KEY_UNEXPLAINED_BAKE_DEATHS, 0)
+            .apply()
     }
 
     fun cached(key: String): File? {
@@ -97,6 +143,7 @@ internal class EffectClipStore(
                 } finally {
                     prefs.edit().putBoolean(KEY_BAKE_IN_PROGRESS, false).commit()
                 }
+                onBakeSucceeded()
                 Log.i(
                     TAG,
                     "baked ${result.mime} ${result.width}x${result.height}, ${result.encodedFrames} frames " +
@@ -128,6 +175,10 @@ internal class EffectClipStore(
         const val KEY_UNSUPPORTED = "video_unsupported"
         const val KEY_BAKE_IN_PROGRESS = "bake_in_progress"
         const val KEY_CHECKED_VERSION = "checked_version_code"
+        const val KEY_FAILED_SESSIONS = "failed_sessions"
+        const val KEY_UNEXPLAINED_BAKE_DEATHS = "unexplained_bake_deaths"
+        const val MAX_FAILED_SESSIONS = 3
+        const val MAX_UNEXPLAINED_BAKE_DEATHS = 2
         /** Day and night variants of the current weather plus one spare. */
         const val MAX_CLIPS = 3
     }
