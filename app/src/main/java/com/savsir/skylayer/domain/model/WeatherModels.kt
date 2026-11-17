@@ -93,6 +93,24 @@ data class WeatherState(
         return isDaylight
     }
 
+    /**
+     * When [isDaylightAt] flips next (the next sunrise or sunset, repeated daily like
+     * [isDaylightAt] does), or null without sunrise/sunset data.
+     */
+    fun nextDaylightChangeAt(nowMillis: Long = System.currentTimeMillis()): Long? {
+        val sunrise = sunriseEpochMillis ?: return null
+        val sunset = sunsetEpochMillis ?: return null
+        if (sunset <= sunrise) return null
+        val dayMs = 86_400_000L
+        val daylightSpan = (sunset - sunrise).coerceIn(0L, dayMs)
+        val elapsedSinceSunrise = ((nowMillis - sunrise) % dayMs + dayMs) % dayMs
+        return if (elapsedSinceSunrise < daylightSpan) {
+            nowMillis + (daylightSpan - elapsedSinceSunrise)
+        } else {
+            nowMillis + (dayMs - elapsedSinceSunrise)
+        }
+    }
+
     fun resolveEffectType(nowMillis: Long = System.currentTimeMillis()): WeatherEffectType {
         val daylightNow = isDaylightAt(nowMillis)
         return when (effectType) {

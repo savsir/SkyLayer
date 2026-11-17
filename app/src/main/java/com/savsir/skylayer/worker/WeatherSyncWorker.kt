@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.savsir.skylayer.AppEnvironment
 import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.domain.model.SyncInterval
 import java.io.IOException
@@ -19,6 +20,10 @@ class WeatherSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        // Nobody sees the weather while SkyLayer is not the wallpaper: skip the network and location
+        // request. Opening the app refreshes on its own, and so does the next run once applied.
+        if (!AppEnvironment.isSkyLayerWallpaperActive(applicationContext)) return Result.success()
+
         val container = (applicationContext as SkyLayerApp).container
         return container.weatherRepository.refreshWeather().fold(
             onSuccess = { Result.success() },

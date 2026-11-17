@@ -8,6 +8,7 @@ import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.os.Build
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -85,7 +86,10 @@ class LocationTracker(private val context: Context) {
     suspend fun resolveCityName(latitude: Double, longitude: Double): String =
         withContext(Dispatchers.IO) {
             if (!Geocoder.isPresent()) return@withContext ""
-            val geocoder = Geocoder(context, Locale.getDefault())
+            // The language picked in SkyLayer's settings, not the system one, so the city name
+            // matches the rest of the UI (also when the background sync resolves it)
+            val locale = AppCompatDelegate.getApplicationLocales()[0] ?: Locale.getDefault()
+            val geocoder = Geocoder(context, locale)
             runCatching {
                 val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     // The listener may never be called back at all; never wait for it forever

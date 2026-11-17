@@ -8,7 +8,6 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.SystemClock
 import android.view.Surface
-import com.savsir.skylayer.BuildConfig
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.WeatherEffectType
@@ -82,6 +81,8 @@ internal class EffectClipBaker(
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
+                drain.postTimesNs[drawn] = System.nanoTime()
+                drain.postedFrames = drawn + 1
                 drawn++
                 drainEncoder(codec, muxer, drain, endOfStream = false)
 
@@ -124,6 +125,39 @@ internal class EffectClipBaker(
         var trackIndex = -1
         var muxerStarted = false
         var encodedFrames = 0
+        /** When each drawn frame was handed to the encoder surface (System.nanoTime). */
+        val postTimesNs = LongArray(MAX_FRAMES)
+        var postedFrames = 0
+        var lastSlot = -1
+    }
+
+    /**
+     * Grid slot (= drawn frame index) of an encoded frame. Its buffer timestamp comes from the
+     * monotonic clock when the frame was queued, which is at or shortly after the moment the frame
+     * was posted, so the latest post at or before it identifies the frame. Frames the encoder
+     * dropped therefore leave a gap instead of pulling later frames forward (which made the clip
+     * play too fast and end early). Timestamps that match no post fall back to the next slot.
+     */
+    private fun slotFor(state: DrainState, presentationTimeUs: Long): Int {
+        val ptsNs = presentationTimeUs * 1_000L
+        val posted = state.postedFrames
+        var slot = -1
+        if (posted > 0 && ptsNs >= state.postTimesNs[0] && ptsNs <= state.postTimesNs[posted - 1] + MAX_QUEUE_DELAY_NS) {
+            var lo = 0
+            var hi = posted - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (state.postTimesNs[mid] <= ptsNs) {
+                    slot = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+        }
+        if (slot <= state.lastSlot) slot = state.lastSlot + 1
+        state.lastSlot = slot
+        return slot
     }
 
     private fun drainEncoder(codec: MediaCodec, muxer: MediaMuxer, state: DrainState, endOfStream: Boolean) {
@@ -144,8 +178,9 @@ internal class EffectClipBaker(
                     val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                     val buffer = codec.getOutputBuffer(index)
                     if (!isConfig && info.size > 0 && state.muxerStarted && buffer != null) {
-                        // Exact frame grid instead of the wall-clock timestamps of the canvas path
-                        info.presentationTimeUs = state.encodedFrames * 1_000_000L / FPS
+                        // Exact frame grid instead of the wall-clock timestamps of the canvas path,
+                        // keeping each frame at the slot it was drawn for
+                        info.presentationTimeUs = slotFor(state, info.presentationTimeUs) * 1_000_000L / FPS
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         muxer.writeSampleData(state.trackIndex, buffer, info)
@@ -190,6 +225,8 @@ internal class EffectClipBaker(
         private const val LEAD_IN_START_NS = LEAD_IN_MS * 1_000_000L
         private const val TAIL_FRAMES = 3
         private const val MAX_FRAMES = FPS * 15
+        /** A buffer timestamp later than the last post by more than this is from another clock. */
+        private const val MAX_QUEUE_DELAY_NS = 500_000_000L
         /** 128 bits of the SHA-256 digest: collision-free in practice, short as a file name. */
         private const val CLIP_KEY_BYTES = 16
 
@@ -211,11 +248,15 @@ internal class EffectClipBaker(
             else -> 0
         }
 
-        /** Everything that changes the pixels of a cycle; a different key means a new clip. */
-        fun clipKey(snapshot: SkyLayerSnapshot, width: Int, height: Int): String {
+        /**
+         * Everything that changes the pixels of a cycle; a different key means a new clip.
+         * [buildStamp] ([com.savsir.skylayer.AppEnvironment.buildStamp]) changes with every
+         * installed APK, so renderer changes never reuse old clips even without a versionCode bump.
+         */
+        fun clipKey(snapshot: SkyLayerSnapshot, width: Int, height: Int, buildStamp: String): String {
             val cfg = snapshot.config
             val parts = listOf(
-                BuildConfig.VERSION_CODE,
+                buildStamp,
                 snapshot.activeEffectType,
                 snapshot.activeIsDaylight,
                 // Clips baked before night dimming (or with another dim level) must not be reused

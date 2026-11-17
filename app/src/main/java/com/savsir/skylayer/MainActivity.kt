@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -107,8 +106,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkAndRestoreWallpaperAfterReinstall() {
         val prefs = (application as SkyLayerApp).container.preferences
-        val currentUpdateTime = currentPackageUpdateTime()
-        val isActiveNow = isSkyLayerWallpaperActive()
+        val currentUpdateTime = AppEnvironment.packageUpdateTime(this)
+        val isActiveNow = AppEnvironment.isSkyLayerWallpaperActive(this)
 
         lifecycleScope.launch {
             val (wasActive, savedUpdateTime) = prefs.getWallpaperRestoreState()
@@ -126,30 +125,6 @@ class MainActivity : AppCompatActivity() {
                 checkedRestoreAfterUpdate = true
                 prefs.saveWallpaperRestoreState(wasActive = isActiveNow, lastUpdateTime = currentUpdateTime)
             }
-        }
-    }
-
-    private fun currentPackageUpdateTime(): Long {
-        return runCatching {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.getPackageInfo(packageName, 0)
-            }
-            info.lastUpdateTime
-        }.getOrDefault(0L)
-    }
-
-    private fun isSkyLayerWallpaperActive(): Boolean {
-        val wm = WallpaperManager.getInstance(this)
-        val serviceComponent = ComponentName(this, SkyLayerWallpaperService::class.java)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val sysComp = runCatching { wm.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM)?.component }.getOrNull()
-            val lockComp = runCatching { wm.getWallpaperInfo(WallpaperManager.FLAG_LOCK)?.component }.getOrNull()
-            sysComp == serviceComponent || lockComp == serviceComponent
-        } else {
-            runCatching { wm.wallpaperInfo?.component }.getOrNull() == serviceComponent
         }
     }
 

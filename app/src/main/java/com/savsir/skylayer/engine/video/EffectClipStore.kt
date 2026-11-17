@@ -5,7 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import com.savsir.skylayer.BuildConfig
+import com.savsir.skylayer.AppEnvironment
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import java.io.File
@@ -29,6 +29,9 @@ internal class EffectClipStore(
     private val inFlight = HashMap<String, MutableList<(File?) -> Unit>>()
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** Identifies the installed APK; part of every clip key (see [EffectClipBaker.clipKey]). */
+    val buildStamp: String = AppEnvironment.buildStamp(context)
 
     /**
      * Set once video playback proved unusable on this device; engines then draw live instead.
@@ -55,11 +58,12 @@ internal class EffectClipStore(
     }
 
     private fun detectUnsupported(): Boolean {
-        val versionCode = BuildConfig.VERSION_CODE
-        if (prefs.getInt(KEY_CHECKED_VERSION, -1) != versionCode) {
-            // A new app version may have fixed whatever failed: give the video path another chance
+        // Keyed on the install, not versionCode: a rebuilt APK may have fixed whatever failed even
+        // when versionCode was not bumped, so give the video path another chance
+        if (prefs.getString(KEY_CHECKED_BUILD, null) != buildStamp) {
             prefs.edit()
-                .putInt(KEY_CHECKED_VERSION, versionCode)
+                .remove(KEY_LEGACY_CHECKED_VERSION)
+                .putString(KEY_CHECKED_BUILD, buildStamp)
                 .putBoolean(KEY_UNSUPPORTED, false)
                 .putBoolean(KEY_BAKE_IN_PROGRESS, false)
                 .putInt(KEY_FAILED_SESSIONS, 0)
@@ -174,7 +178,9 @@ internal class EffectClipStore(
         const val PREFS_NAME = "skylayer_video"
         const val KEY_UNSUPPORTED = "video_unsupported"
         const val KEY_BAKE_IN_PROGRESS = "bake_in_progress"
-        const val KEY_CHECKED_VERSION = "checked_version_code"
+        const val KEY_CHECKED_BUILD = "checked_build_stamp"
+        /** Int key of older versions; removed on first start. */
+        const val KEY_LEGACY_CHECKED_VERSION = "checked_version_code"
         const val KEY_FAILED_SESSIONS = "failed_sessions"
         const val KEY_UNEXPLAINED_BAKE_DEATHS = "unexplained_bake_deaths"
         const val MAX_FAILED_SESSIONS = 3

@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -179,6 +180,16 @@ class SkyLayerWallpaperService : WallpaperService() {
                     }
                     canvasEngine.requestRender()
                     refreshPowerSaveState()
+
+                    // Day/night follows the clock, not a new snapshot: an idle canvas engine or a
+                    // still video frame would otherwise keep the old look until some other event.
+                    // collectLatest cancels this wait as soon as a newer snapshot arrives.
+                    while (true) {
+                        val nextFlip = snapshot.weather.nextDaylightChangeAt() ?: break
+                        delay((nextFlip - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
+                        canvasEngine.requestRender()
+                        videoPresenter?.onClockChanged()
+                    }
                 }
             }
         }
@@ -372,5 +383,10 @@ class SkyLayerWallpaperService : WallpaperService() {
             canvasEngine.setLowPowerMode(lowPower)
             videoPresenter?.setLowPowerMode(lowPower)
         }
+    }
+
+    private companion object {
+        /** Redraw this long after the computed sunrise/sunset, so the flip has surely happened. */
+        const val DAYLIGHT_FLIP_MARGIN_MS = 1_000L
     }
 }

@@ -136,6 +136,14 @@ internal class VideoWallpaperPresenter(
     }
 
     /**
+     * The wall clock passed a sunrise or sunset. Day/night is part of the still frame and clip
+     * keys, so re-evaluating rebuilds the (night-dimmed or undimmed) still frame right away.
+     */
+    fun onClockChanged() {
+        handler.post { evaluate() }
+    }
+
+    /**
      * Battery Saver with the adaptive setting on: clips keep playing, but the compositor is asked
      * for 30 fps (the same cap the live renderer applies) so the panel can refresh less often.
      */
@@ -209,7 +217,7 @@ internal class VideoWallpaperPresenter(
             stillPosted = false
         }
 
-        val key = EffectClipBaker.clipKey(snap, width, height)
+        val key = EffectClipBaker.clipKey(snap, width, height, clipStore.buildStamp)
         if (key != clipKey) {
             clipKey = key
             clip = clipStore.cached(key)
@@ -231,7 +239,7 @@ internal class VideoWallpaperPresenter(
         if (surfaceOrNull() == null) return
 
         // Day/night flips with the clock, without a new snapshot
-        if (EffectClipBaker.clipKey(snap, width, height) != clipKey) {
+        if (EffectClipBaker.clipKey(snap, width, height, clipStore.buildStamp) != clipKey) {
             onInputsChanged()
             return
         }
