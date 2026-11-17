@@ -215,6 +215,8 @@ internal class EffectClipBaker(
                 BuildConfig.VERSION_CODE,
                 snapshot.activeEffectType,
                 snapshot.activeIsDaylight,
+                // Clips baked before night dimming (or with another dim level) must not be reused
+                CssWeatherOverlayRenderer.NIGHT_DIM_COLOR,
                 windBucket(snapshot),
                 snapshot.settings.effectDuration,
                 cfg.wallpaperVersion,

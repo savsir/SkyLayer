@@ -145,6 +145,15 @@ class CssWeatherOverlayRenderer(
     private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flashCutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    // Night dimming: one full-screen rect over the wallpaper, and the same tint applied to the
+    // subject cutout's own pixels so it does not pop out brighter than the dimmed scene behind it.
+    private val nightDimPaint = Paint().apply { color = NIGHT_DIM_COLOR }
+    private val nightDimFilter = PorterDuffColorFilter(NIGHT_DIM_COLOR, PorterDuff.Mode.SRC_ATOP)
+    private val nightFastBlitPaint = Paint().apply { colorFilter = nightDimFilter }
+    private val nightCutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = nightDimFilter
+    }
     private var lastFlashTintAlpha: Int = -1
 
     private val drawMatrix = Matrix()
@@ -334,7 +343,7 @@ class CssWeatherOverlayRenderer(
         }
         val t = if (autoFadeEnabled) animationTimeSeconds else ((nowNs - startTimeNs) / 1_000_000_000.0).toFloat()
 
-        // 1. Base Wallpaper (completely untouched, zero heavy darkening/tint)
+        // 1. Base Wallpaper (untouched by day, lightly dimmed at night)
         drawBaseWallpaper(canvas, safeW, safeH, isDaylight)
 
         if (!isEffectActive) {
@@ -454,7 +463,7 @@ class CssWeatherOverlayRenderer(
 
         // 3. Foreground Subject Cutout (1:1 viewport-cropped bitmap when settled, or matrix-aligned during pinch)
         if (useDepthCutout) {
-            drawSubjectCutout(canvas, flashStrength)
+            drawSubjectCutout(canvas, flashStrength, isDaylight)
         }
 
         // 4. Front Weather Layer (in front of subject cutout, full-screen edge-to-edge)
@@ -509,12 +518,13 @@ class CssWeatherOverlayRenderer(
         return true
     }
 
-    private fun drawSubjectCutout(canvas: Canvas, flashStrength: Float) {
+    private fun drawSubjectCutout(canvas: Canvas, flashStrength: Float, isDaylight: Boolean) {
         if (!overrideTransformActive) {
             if (vpCutoutOffscreen) return
             val vpCutout = viewportCutoutBitmap
             if (vpCutout != null && !vpCutout.isRecycled) {
-                canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, fastBlitPaint)
+                val blit = if (isDaylight) fastBlitPaint else nightFastBlitPaint
+                canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
                 if (flashStrength > 0.08f) {
                     prepareFlashCutoutPaint(flashStrength)
                     canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, flashCutoutPaint)
@@ -524,7 +534,7 @@ class CssWeatherOverlayRenderer(
         }
         val cutout = rawSubjectCutoutBitmap ?: return
         if (cutout.isRecycled) return
-        canvas.drawBitmap(cutout, cutoutDrawMatrix, bitmapPaint)
+        canvas.drawBitmap(cutout, cutoutDrawMatrix, if (isDaylight) bitmapPaint else nightCutoutPaint)
         if (flashStrength > 0.08f) {
             prepareFlashCutoutPaint(flashStrength)
             canvas.drawBitmap(cutout, cutoutDrawMatrix, flashCutoutPaint)
@@ -546,13 +556,16 @@ class CssWeatherOverlayRenderer(
         val vpWp = if (!overrideTransformActive) viewportWallpaperBitmap else null
         if (vpWp != null && !vpWp.isRecycled) {
             canvas.drawBitmap(vpWp, 0f, 0f, fastBlitPaint)
+            if (!isDaylight) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), nightDimPaint)
             return
         }
         val wp = rawWallpaperBitmap
         if (wp != null && !wp.isRecycled) {
             canvas.drawBitmap(wp, wallpaperMatrix, bitmapPaint)
+            if (!isDaylight) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), nightDimPaint)
             return
         }
+        // The built-in night backdrop gradient is already dark; it gets no extra dimming
         shapePaint.shader = if (isDaylight) dayBackdropShader else nightBackdropShader
         shapePaint.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shapePaint)
@@ -1556,6 +1569,9 @@ class CssWeatherOverlayRenderer(
         const val FADE_IN_SECONDS = 0.35f
         const val FADE_OUT_SECONDS = 0.80f
         private const val NIGHT_AMBIENCE_END = 0.85f
+
+        /** Light navy-black veil over the user's wallpaper at night (alpha 41/255 ≈ 16%). */
+        val NIGHT_DIM_COLOR: Int = Color.argb(41, 6, 10, 24)
         const val MIN_WALLPAPER_SCALE = 1f
         const val MAX_WALLPAPER_SCALE = 3.5f
 

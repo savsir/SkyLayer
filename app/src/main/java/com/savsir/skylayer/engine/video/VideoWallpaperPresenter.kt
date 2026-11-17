@@ -179,8 +179,10 @@ internal class VideoWallpaperPresenter(
         val snap = snapshot ?: return
         if (surfaceOrNull() == null) return
 
+        // Daylight is part of the key: the still frame is dimmed at night
         val wantedStillKey = with(snap.config) {
-            "$wallpaperVersion|$wallpaperScale|$wallpaperOffsetX|$wallpaperOffsetY|$width|$height"
+            "$wallpaperVersion|$wallpaperScale|$wallpaperOffsetX|$wallpaperOffsetY|$width|$height|" +
+                "${snap.activeIsDaylight}|${CssWeatherOverlayRenderer.NIGHT_DIM_COLOR}"
         }
         if (wantedStillKey != stillKey || stillPixels == null) {
             val built = runCatching { buildStillFrame(snap) }
