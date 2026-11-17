@@ -58,7 +58,10 @@ fun EffectsBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         scrimColor = Color.Transparent,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f)
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+        // A translucent container matches no scheme color, so contentColorFor() cannot derive the
+        // text color and falls back to black, which is unreadable in dark mode
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
