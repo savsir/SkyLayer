@@ -33,6 +33,7 @@ class CssWeatherOverlayTest {
         assertFalse(clearNight.showSun)
         assertTrue(clearNight.showMoonAndStars)
         assertTrue(clearNight.cloudLayers.isEmpty())
+        assertTrue(clearNight.showShootingStars)
 
         val partlyDay = CssWeatherOverlayRenderer.profileFor(
             effectType = WeatherEffectType.PARTLY_CLOUDY,
@@ -79,9 +80,10 @@ class CssWeatherOverlayTest {
             intensity = 0.72f,
             windSpeedKmh = 12f
         )
-        assertTrue(drizzle.rainCount in 16..48)
+        assertTrue(drizzle.rainCount in 60..110)
         assertTrue(rain.rainCount > drizzle.rainCount)
         assertTrue(heavyRain.rainCount > rain.rainCount)
+        assertTrue(heavyRain.rainCount <= CssWeatherOverlayRenderer.MAX_RAIN_DROPS)
 
         val storm = CssWeatherOverlayRenderer.profileFor(
             effectType = WeatherEffectType.THUNDERSTORM,
@@ -90,8 +92,10 @@ class CssWeatherOverlayTest {
             windSpeedKmh = 35f
         )
         assertTrue(storm.showLightning)
-        assertTrue(storm.rainCount >= 70)
-        assertTrue(storm.rainSlantDeg > 13f)
+        assertTrue(storm.rainCount in 280..CssWeatherOverlayRenderer.MAX_RAIN_DROPS)
+        // Stronger wind tilts the storm's rain more than the light breeze of the rain profile
+        assertTrue(storm.rainSlantDeg > rain.rainSlantDeg)
+        assertTrue(storm.rainSlantDeg <= 14f)
 
         val snow = CssWeatherOverlayRenderer.profileFor(
             effectType = WeatherEffectType.SNOW,
@@ -99,7 +103,8 @@ class CssWeatherOverlayTest {
             intensity = 0.75f,
             windSpeedKmh = 8f
         )
-        assertTrue(snow.snowCount in 45..92)
+        assertTrue(snow.snowCount in 90..CssWeatherOverlayRenderer.MAX_SNOW_FLAKES)
+        assertTrue(snow.snowWindFrac in 0f..0.30f)
         assertEquals(2, snow.cloudLayers.size)
     }
 

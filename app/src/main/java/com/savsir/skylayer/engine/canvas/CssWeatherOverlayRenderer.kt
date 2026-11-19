@@ -47,16 +47,20 @@ internal data class EffectRenderProfile(
     val sunStrength: Float = 0f,
     val includeLensHalos: Boolean = false,
     val showMoonAndStars: Boolean = false,
+    /** Occasional meteors; only for a clear night sky. */
+    val showShootingStars: Boolean = false,
     val moonStarsStrength: Float = 0f,
-    val moonDiscAlphaScale: Float = 0.78f,
+    val moonDiscAlphaScale: Float = 1.0f,
     val cloudLayers: List<CloudLayerSpec> = emptyList(),
     val cloudDriftScale: Float = 1f,
     val parallaxScale: Float = 1f,
     val rainCount: Int = 0,
     val rainSpeedScale: Float = 1f,
     val rainAlphaScale: Float = 1f,
-    val rainSlantDeg: Float = 11f,
+    val rainSlantDeg: Float = 3f,
     val snowCount: Int = 0,
+    /** How far wind carries snow sideways over one fall, as a fraction of the screen width. */
+    val snowWindFrac: Float = 0f,
     val showLightning: Boolean = false,
     val fogBandCount: Int = 0
 )
@@ -72,6 +76,8 @@ class CssWeatherOverlayRenderer(
     private val autoFadeEnabled: Boolean = false,
     private val usePreviewOverride: Boolean = false,
     private val smoothPrecipitation: Boolean = false,
+    /** True only for frames baked into a video clip; enables the full particle budget. */
+    private val offlineBake: Boolean = false,
     /** Time source; replaced by a synthetic clock when frames are rendered offline. */
     private val clockNs: () -> Long = System::nanoTime
 ) {
@@ -135,16 +141,35 @@ class CssWeatherOverlayRenderer(
     // Pre-baked particle & ray bitmaps (zero per-frame allocations)
     private var rainNeedleDayBitmap: Bitmap? = null
     private var rainNeedleNightBitmap: Bitmap? = null
+    private var rainSplashDayBitmap: Bitmap? = null
+    private var rainSplashNightBitmap: Bitmap? = null
     private var snowFlakeDayBitmap: Bitmap? = null
     private var snowFlakeNightBitmap: Bitmap? = null
-    private var starPinpointBitmap: Bitmap? = null
+    private var snowBokehDayBitmap: Bitmap? = null
+    private var snowBokehNightBitmap: Bitmap? = null
+    /** Indexed by [StarSpec.tint]: cool blue-white, neutral white, warm yellow. */
+    private val starBitmaps = arrayOfNulls<Bitmap>(STAR_TINTS)
     private var moonDiscBitmap: Bitmap? = null
     private var sunRayBitmap: Bitmap? = null
+    /** Indexed by [FlareGhostSpec.style]. */
+    private val flareGhostBitmaps = arrayOfNulls<Bitmap>(FLARE_GHOST_STYLES)
 
     // Reusable drawing primitives
     private val fastBlitPaint = Paint()
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** Light (sun glow, flare ghosts, lightning-lit clouds) that brightens instead of veiling. */
+    private val screenPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    }
+    private val cloudFlashPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        colorFilter = PorterDuffColorFilter(Color.rgb(222, 234, 255), PorterDuff.Mode.SRC_IN)
+    }
+    /** Rain streaks and splashes brighten what is behind them (screen) instead of greying it. */
+    private val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    }
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flashCutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -170,6 +195,7 @@ class CssWeatherOverlayRenderer(
     private var sunGlowShader: Shader? = null
     private var lensFlareShader: Shader? = null
     private var moonGlowOuterShader: Shader? = null
+    private var moonCoronaShader: Shader? = null
     private var lightningFlashShader: Shader? = null
     private var fogHazeDayShader: Shader? = null
     private var fogHazeNightShader: Shader? = null
@@ -364,7 +390,7 @@ class CssWeatherOverlayRenderer(
             intensity = cfg.intensity,
             windSpeedKmh = snapshot.weather.windSpeedKmh.toFloat()
         )
-        val particleScale = RenderPolicy.particleScale(lowPowerHint, thermal)
+        val particleScale = RenderPolicy.particleScale(lowPowerHint, thermal, offlineBake)
         val rainTotal = (profile.rainCount * particleScale).roundToInt()
         val snowTotal = (profile.snowCount * particleScale).roundToInt()
 
@@ -376,7 +402,8 @@ class CssWeatherOverlayRenderer(
                 height = safeH,
                 t = t,
                 strength = profile.moonStarsStrength * effectAlpha,
-                moonDiscAlphaScale = profile.moonDiscAlphaScale
+                moonDiscAlphaScale = profile.moonDiscAlphaScale,
+                showShootingStars = profile.showShootingStars
             )
         } else if (!isDaylight && profile.fogBandCount == 0) {
             // Subtle nocturnal upper-sky tint for overcast, rain, storm, and snow at night
@@ -403,6 +430,10 @@ class CssWeatherOverlayRenderer(
         if (profile.showSun) {
             drawSunLayer(canvas, safeW, safeH, t, profile.sunStrength * effectAlpha, profile.includeLensHalos)
         }
+        // A flash lights the clouds from inside and catches in the rain, not only the sky behind
+        val lightningAlpha = effectAlpha * (0.55f + 0.45f * cfg.intensity)
+        val flicker = if (profile.showLightning && lightningAlpha > 0.01f) lightningFlicker(t) else 0f
+        val flashStrength = flicker * lightningAlpha
         if (profile.cloudLayers.isNotEmpty()) {
             drawCloudLayers(
                 canvas = canvas,
@@ -412,54 +443,43 @@ class CssWeatherOverlayRenderer(
                 layers = profile.cloudLayers,
                 alphaScale = effectAlpha * (0.55f + 0.45f * cfg.intensity),
                 isDaylight = isDaylight,
-                driftScale = profile.cloudDriftScale
+                driftScale = profile.cloudDriftScale,
+                flash = flashStrength
             )
         }
+        if (flicker > 0f) {
+            drawLightningFlash(canvas, safeW, safeH, t, flicker, lightningAlpha, isDaylight)
+        }
+        val rainFlashBoost = 1f + 0.8f * flashStrength
 
-        var flashStrength = 0f
-        if (profile.showLightning) {
-            flashStrength = drawLightningLayer(
+        // With depth separation the far tier falls behind the subject, the rest in front of it
+        if (rainTotal > 0 && useDepthCutout) {
+            drawRainParticles(
                 canvas = canvas,
                 width = safeW,
                 height = safeH,
                 t = t,
-                alphaScale = effectAlpha * (0.55f + 0.45f * cfg.intensity),
+                count = rainTotal,
+                tierMask = RAIN_MASK_FAR,
+                speedScale = profile.rainSpeedScale,
+                slantDeg = profile.rainSlantDeg,
+                alphaScale = profile.rainAlphaScale * effectAlpha * rainFlashBoost,
                 isDaylight = isDaylight
             )
         }
 
-        if (rainTotal > 0) {
-            val farCount = if (useDepthCutout) (rainTotal * 0.32f).roundToInt() else 0
-            if (farCount > 0) {
-                drawRainParticles(
-                    canvas = canvas,
-                    width = safeW,
-                    height = safeH,
-                    t = t,
-                    startIndex = 0,
-                    count = farCount,
-                    speedScale = profile.rainSpeedScale * 0.85f,
-                    slantDeg = profile.rainSlantDeg,
-                    alphaScale = profile.rainAlphaScale * 0.65f * effectAlpha,
-                    isDaylight = isDaylight
-                )
-            }
-        }
-
-        if (snowTotal > 0) {
-            val farSnow = if (useDepthCutout) (snowTotal * 0.30f).roundToInt() else 0
-            if (farSnow > 0) {
-                drawSnowParticles(
-                    canvas = canvas,
-                    width = safeW,
-                    height = safeH,
-                    t = t,
-                    startIndex = 0,
-                    count = farSnow,
-                    alphaScale = effectAlpha * 0.72f,
-                    isDaylight = isDaylight
-                )
-            }
+        if (snowTotal > 0 && useDepthCutout) {
+            drawSnowParticles(
+                canvas = canvas,
+                width = safeW,
+                height = safeH,
+                t = t,
+                count = snowTotal,
+                tierMask = SNOW_MASK_FAR,
+                windFrac = profile.snowWindFrac,
+                alphaScale = effectAlpha,
+                isDaylight = isDaylight
+            )
         }
         canvas.restore()
 
@@ -475,30 +495,29 @@ class CssWeatherOverlayRenderer(
         canvas.translate(-safeW * 0.5f, -safeH * 0.5f)
 
         if (rainTotal > 0) {
-            val farOffset = if (useDepthCutout) (rainTotal * 0.32f).roundToInt() else 0
             drawRainParticles(
                 canvas = canvas,
                 width = safeW,
                 height = safeH,
                 t = t,
-                startIndex = farOffset,
-                count = rainTotal - farOffset,
+                count = rainTotal,
+                tierMask = if (useDepthCutout) RAIN_MASK_FRONT else RAIN_MASK_ALL,
                 speedScale = profile.rainSpeedScale,
                 slantDeg = profile.rainSlantDeg,
-                alphaScale = profile.rainAlphaScale * effectAlpha,
+                alphaScale = profile.rainAlphaScale * effectAlpha * rainFlashBoost,
                 isDaylight = isDaylight
             )
         }
 
         if (snowTotal > 0) {
-            val farOffset = if (useDepthCutout) (snowTotal * 0.30f).roundToInt() else 0
             drawSnowParticles(
                 canvas = canvas,
                 width = safeW,
                 height = safeH,
                 t = t,
-                startIndex = farOffset,
-                count = snowTotal - farOffset,
+                count = snowTotal,
+                tierMask = if (useDepthCutout) SNOW_MASK_FRONT else SNOW_MASK_ALL,
+                windFrac = profile.snowWindFrac,
                 alphaScale = effectAlpha,
                 isDaylight = isDaylight
             )
@@ -597,12 +616,12 @@ class CssWeatherOverlayRenderer(
                 canvas.save()
                 canvas.rotate(rot, sunX, sunY)
                 drawRect.set(sunX - rayRadius, sunY - rayRadius, sunX + rayRadius, sunY + rayRadius)
-                bitmapPaint.alpha = (250f * strength).roundToInt().coerceIn(0, 255)
-                canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
+                screenPaint.alpha = (250f * strength).roundToInt().coerceIn(0, 255)
+                canvas.drawBitmap(bmp, null, drawRect, screenPaint)
                 canvas.restore()
             }
         }
-        bitmapPaint.alpha = 255
+        screenPaint.alpha = 255
 
         // Pulsing warm radial sun glow
         val pulse = 1f + 0.06f * (sin(2.0 * PI * (t / 6.0)).toFloat() * 0.5f + 0.5f)
@@ -611,11 +630,13 @@ class CssWeatherOverlayRenderer(
         canvas.translate(sunX, sunY)
         canvas.scale(pulse, pulse)
         canvas.translate(-sunX, -sunY)
-        shapePaint.shader = sunGlowShader
-        shapePaint.alpha = ((0.92f + 0.08f * (pulse - 1f) / 0.06f) * 255f * strength).roundToInt().coerceIn(0, 255)
-        canvas.drawCircle(sunX, sunY, glowRadius / pulse, shapePaint)
+        // Screened, the glow brightens the sky like real light instead of fogging it white
+        screenPaint.shader = sunGlowShader
+        screenPaint.alpha = ((0.92f + 0.08f * (pulse - 1f) / 0.06f) * 255f * strength).roundToInt().coerceIn(0, 255)
+        canvas.drawCircle(sunX, sunY, glowRadius / pulse, screenPaint)
         canvas.restore()
-        shapePaint.shader = null
+        screenPaint.shader = null
+        screenPaint.alpha = 255
 
         // Soft CSS-style subtle optical lens flare near upper-left sun glow (feathered to 0, no hard rings)
         if (includeHalos) {
@@ -625,7 +646,39 @@ class CssWeatherOverlayRenderer(
             shapePaint.alpha = (255f * strength).roundToInt().coerceIn(0, 255)
             canvas.drawCircle(flareX, flareY, 22f * density, shapePaint)
             shapePaint.shader = null
+            drawLensFlareGhosts(canvas, width, height, sunX, sunY, strength, pulse)
         }
+    }
+
+    /**
+     * Faint lens reflections strung along the line from the sun through the screen centre, as a
+     * camera lens produces them. A handful of small screened discs; they breathe with the glow.
+     */
+    private fun drawLensFlareGhosts(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        sunX: Float,
+        sunY: Float,
+        strength: Float,
+        pulse: Float
+    ) {
+        val axisX = width * 0.5f - sunX
+        val axisY = height * 0.5f - sunY
+        val breathe = 0.85f + 0.15f * ((pulse - 1f) / 0.06f)
+        for (ghost in FLARE_GHOSTS) {
+            val bmp = flareGhostBitmaps[ghost.style] ?: continue
+            if (bmp.isRecycled) continue
+            val alpha = (255f * ghost.alpha * strength * breathe).roundToInt().coerceIn(0, 255)
+            if (alpha <= 2) continue
+            val cx = sunX + axisX * ghost.axisPos
+            val cy = sunY + axisY * ghost.axisPos
+            val half = ghost.radiusDp * density
+            drawRect.set(cx - half, cy - half, cx + half, cy + half)
+            screenPaint.alpha = alpha
+            canvas.drawBitmap(bmp, null, drawRect, screenPaint)
+        }
+        screenPaint.alpha = 255
     }
 
     private fun drawMoonAndStarsLayer(
@@ -634,20 +687,26 @@ class CssWeatherOverlayRenderer(
         height: Int,
         t: Float,
         strength: Float,
-        moonDiscAlphaScale: Float
+        moonDiscAlphaScale: Float,
+        showShootingStars: Boolean
     ) {
         if (strength <= 0.005f) return
+        val moonX = 46f * density
+        val moonY = 54f * density
 
         // Stationary pinpoint stars with gentle breathing opacity
-        val starBmp = starPinpointBitmap
-        if (starBmp != null && !starBmp.isRecycled) {
+        if (starBitmaps.all { it != null && !it.isRecycled }) {
             for (star in STARS) {
+                val starBmp = starBitmaps[star.tint] ?: continue
                 val sx = star.xFrac * width
                 val sy = star.yFrac * height
                 val twinkleWave = sin(2.0 * PI * (t / star.periodSec) + star.phase).toFloat() * 0.5f + 0.5f
                 val twinkle = 0.56f + 0.44f * twinkleWave
                 val verticalFade = 1f - CloudBitmapBaker.smoothstep(0.34f, 0.60f, star.yFrac)
-                val alpha = (twinkle * star.magnitude * verticalFade * strength * 225f)
+                // The moon's glare drowns out the stars around it
+                val moonDistDp = hypot(sx - moonX, sy - moonY) / density
+                val moonGlare = CloudBitmapBaker.smoothstep(55f, 150f, moonDistDp)
+                val alpha = (twinkle * star.magnitude * verticalFade * moonGlare * strength * 225f)
                     .roundToInt()
                     .coerceIn(0, 255)
                 if (alpha <= 3) continue
@@ -659,21 +718,17 @@ class CssWeatherOverlayRenderer(
             }
             particlePaint.alpha = 255
         }
+        if (showShootingStars) drawShootingStar(canvas, width, height, t, strength)
 
-        // Top-left atmospheric moon halo + textured lunar disc
-        val moonX = 46f * density
-        val moonY = 54f * density
-        val pulse = 1f + 0.04f * (sin(2.0 * PI * (t / 10.0)).toFloat() * 0.5f + 0.5f)
-
-        canvas.save()
-        canvas.translate(moonX, moonY)
-        canvas.scale(pulse, pulse)
-        canvas.translate(-moonX, -moonY)
-        shapePaint.shader = moonGlowOuterShader
-        shapePaint.alpha = (210f * strength).roundToInt().coerceIn(0, 255)
-        canvas.drawCircle(moonX, moonY, 145f * density, shapePaint)
-        canvas.restore()
-        shapePaint.shader = null
+        // Top-left moon: screened glow (light, not haze), then the opaque lunar disc. The moon
+        // does not pulse; only the stars twinkle.
+        screenPaint.alpha = (255f * strength).roundToInt().coerceIn(0, 255)
+        screenPaint.shader = moonGlowOuterShader
+        canvas.drawCircle(moonX, moonY, MOON_GLOW_RADIUS_DP * density, screenPaint)
+        screenPaint.shader = moonCoronaShader
+        canvas.drawCircle(moonX, moonY, MOON_CORONA_RADIUS_DP * density, screenPaint)
+        screenPaint.shader = null
+        screenPaint.alpha = 255
 
         val moonBmp = moonDiscBitmap
         if (moonBmp != null && !moonBmp.isRecycled) {
@@ -685,6 +740,45 @@ class CssWeatherOverlayRenderer(
         }
     }
 
+    /**
+     * Now and then a meteor: in each [METEOR_SLOT_SECONDS] slot there is a chance of one short
+     * streak that crosses part of the upper sky, brightening and fading as it burns up.
+     */
+    private fun drawShootingStar(canvas: Canvas, width: Int, height: Int, t: Float, strength: Float) {
+        val needle = rainNeedleDayBitmap ?: return
+        if (needle.isRecycled) return
+        val slot = floor(t / METEOR_SLOT_SECONDS).toInt()
+        if (pseudoRand(slot, 811) > METEOR_CHANCE) return
+        val start = 0.8f + pseudoRand(slot, 823) * (METEOR_SLOT_SECONDS - 0.8f - METEOR_SECONDS)
+        val age = t - slot * METEOR_SLOT_SECONDS - start
+        if (age < 0f || age > METEOR_SECONDS) return
+
+        val k = age / METEOR_SECONDS
+        val descentDeg = 22f + pseudoRand(slot, 877) * 18f
+        val thetaDeg = if (pseudoRand(slot, 857) < 0.5f) descentDeg else 180f - descentDeg
+        val theta = Math.toRadians(thetaDeg.toDouble())
+        val startX = width * (0.18f + 0.64f * pseudoRand(slot, 881))
+        val startY = height * (0.05f + 0.20f * pseudoRand(slot, 887))
+        val travel = width * 0.45f
+        val headX = startX + cos(theta).toFloat() * travel * k
+        val headY = startY + sin(theta).toFloat() * travel * k
+        val fade = sin(PI * k).toFloat()
+        val alpha = (255f * fade * strength).roundToInt().coerceIn(0, 255)
+        if (alpha <= 2) return
+
+        // The trail grows quickly, then stays: the head leads, the tail fades into the sky
+        val trail = density * 90f * (k * 4f).coerceAtMost(1f)
+        val streakW = density * 1.6f
+        drawMatrix.reset()
+        drawMatrix.setScale(streakW / needle.width, trail / needle.height)
+        drawMatrix.postTranslate(-streakW * 0.5f, -trail)
+        drawMatrix.postRotate(thetaDeg - 90f)
+        drawMatrix.postTranslate(headX, headY)
+        screenPaint.alpha = alpha
+        canvas.drawBitmap(needle, drawMatrix, screenPaint)
+        screenPaint.alpha = 255
+    }
+
     private fun drawCloudLayers(
         canvas: Canvas,
         width: Int,
@@ -693,7 +787,9 @@ class CssWeatherOverlayRenderer(
         layers: List<CloudLayerSpec>,
         alphaScale: Float,
         isDaylight: Boolean,
-        driftScale: Float
+        driftScale: Float,
+        /** Current lightning brightness (0..1); lights each cloud layer from inside. */
+        flash: Float = 0f
     ) {
         val cloudW = width * 1.42f
         val baseLeft = -width * 0.21f
@@ -733,25 +829,36 @@ class CssWeatherOverlayRenderer(
             val left = baseLeft + width * dxFrac
             drawRect.set(left, top, left + cloudW, top + cloudH)
             bitmapPaint.alpha = (255f * layer.opacity * alphaScale).roundToInt().coerceIn(0, 255)
+            val flashAlpha = (255f * layer.opacity * alphaScale * flash * 0.9f).roundToInt().coerceIn(0, 255)
             if (layer.flipHorizontal) {
                 canvas.save()
                 canvas.scale(-1f, 1f, drawRect.centerX(), drawRect.centerY())
-                canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
-                canvas.restore()
-            } else {
-                canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
             }
+            canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
+            if (flashAlpha > 4) {
+                // The cloud's own shape in flash white, screened on top: it glows where it is
+                // dense while its edges stay soft
+                cloudFlashPaint.alpha = flashAlpha
+                canvas.drawBitmap(bmp, null, drawRect, cloudFlashPaint)
+            }
+            if (layer.flipHorizontal) canvas.restore()
         }
         bitmapPaint.alpha = 255
+        cloudFlashPaint.alpha = 255
     }
 
+    /**
+     * Draws the first [count] drops of [RAIN_DROPS] whose tier is in [tierMask]. Each fall of a
+     * drop picks a fresh lane (and, for near/mid drops, maybe a landing spot in the bottom band
+     * where it ends in a short splash), so the loop never visibly repeats.
+     */
     private fun drawRainParticles(
         canvas: Canvas,
         width: Int,
         height: Int,
         t: Float,
-        startIndex: Int,
         count: Int,
+        tierMask: Int,
         speedScale: Float,
         slantDeg: Float,
         alphaScale: Float,
@@ -759,36 +866,74 @@ class CssWeatherOverlayRenderer(
     ) {
         val needle = if (isDaylight) rainNeedleDayBitmap else rainNeedleNightBitmap
         if (needle == null || needle.isRecycled || count <= 0) return
+        val splash = (if (isDaylight) rainSplashDayBitmap else rainSplashNightBitmap)
+            ?.takeUnless { it.isRecycled }
 
         val slantRad = Math.toRadians(slantDeg.toDouble()).toFloat()
+        val sinSlant = sin(slantRad)
+        val cosSlant = cos(slantRad)
         val travelY = height * 1.24f
-        val travelX = -travelY * sin(slantRad)
+        val travelX = -travelY * sinSlant
         val spawnSpanX = width * 1.16f + abs(travelX)
         val startBaseX = -width * 0.04f + if (travelX > 0f) -travelX else 0f
-        val tintMultiplier = if (isDaylight) 1f else 0.84f
+        val startY = -height * 0.12f
+        val speed = speedScale.coerceAtLeast(0.4f)
+        // Faster rain leaves longer motion streaks, drizzle shorter ones
+        val lengthScale = speed.coerceIn(0.75f, 1.25f)
+        val splashBand = RAIN_SPLASH_BOTTOM - RAIN_SPLASH_TOP
 
-        val endIndex = (startIndex + count).coerceAtMost(RAIN_DROPS.size)
-        for (i in startIndex until endIndex) {
+        val endIndex = count.coerceAtMost(RAIN_DROPS.size)
+        for (i in 0 until endIndex) {
             val drop = RAIN_DROPS[i]
-            val dur = drop.durationSec / speedScale.coerceAtLeast(0.4f)
-            val progress = (((t / dur) + drop.phase) % 1f + 1f) % 1f
+            if (((1 shl drop.tier) and tierMask) == 0) continue
 
-            // CSS rainfall envelope: quick fade-in at 8%, steady through 88%, fade-out at bottom
+            val dur = drop.durationSec / speed
+            val cycles = t / dur + drop.phase
+            val fall = floor(cycles)
+            val progress = cycles - fall
+            val fallSeed = i + fall.toInt() * 7919
+
+            val startX = startBaseX + pseudoRand(fallSeed, 101) * spawnSpanX
+            val targetW = drop.widthDp * density
+            val targetH = drop.lengthDp * density * lengthScale
+            val dropAlpha = drop.baseAlpha * alphaScale
+
+            // Progress at which the streak's head reaches its landing spot (> 1 = no landing)
+            var landProgress = 2f
+            if (splash != null && drop.splashChance > 0f && pseudoRand(fallSeed, 409) < drop.splashChance) {
+                val landY = height * (RAIN_SPLASH_TOP + splashBand * pseudoRand(fallSeed, 433))
+                landProgress = (landY - targetH * cosSlant - startY) / travelY
+            }
+
+            if (progress >= landProgress) {
+                // The rest of this fall is the splash: a quick ring that widens and fades
+                val life = ((1f - landProgress) * dur).coerceAtMost(RAIN_SPLASH_SECONDS)
+                val age = (progress - landProgress) * dur
+                if (splash == null || life <= 0f || age >= life) continue
+                val k = age / life
+                val fade = (1f - k) * (1f - k)
+                val alpha = (dropAlpha * fade * 255f).roundToInt().coerceIn(0, 255)
+                if (alpha <= 2) continue
+                val headX = startX + travelX * landProgress - targetH * sinSlant
+                val headY = startY + travelY * landProgress + targetH * cosSlant
+                val halfW = density * (if (drop.tier == RAIN_TIER_NEAR) 7f else 4.5f) * (0.55f + 0.45f * k)
+                drawRect.set(headX - halfW, headY - halfW * 0.75f, headX + halfW, headY + halfW * 0.25f)
+                rainPaint.alpha = alpha
+                canvas.drawBitmap(splash, null, drawRect, rainPaint)
+                continue
+            }
+
+            // Quick fade-in at the top; drops that do not land fade out near the bottom
             val env = when {
                 progress < 0.08f -> progress / 0.08f
                 progress > 0.88f -> ((1f - progress) / 0.12f).coerceAtLeast(0f)
                 else -> 1f
             }
-            val alpha = (drop.baseAlpha * env * alphaScale * tintMultiplier * 255f).roundToInt().coerceIn(0, 255)
+            val alpha = (dropAlpha * env * 255f).roundToInt().coerceIn(0, 255)
             if (alpha <= 2) continue
 
-            val startX = startBaseX + drop.xFrac * spawnSpanX
-            val startY = -height * 0.12f
             val x = startX + travelX * progress
             val y = startY + travelY * progress
-
-            val targetW = drop.widthDp * density
-            val targetH = drop.lengthDp * density
             if (y + targetH < -16f || y - targetH > height + 16f || x + targetH < -16f || x - targetH > width + 16f) {
                 continue
             }
@@ -798,67 +943,76 @@ class CssWeatherOverlayRenderer(
             drawMatrix.postRotate(slantDeg)
             drawMatrix.postTranslate(x, y)
 
-            particlePaint.alpha = alpha
-            canvas.drawBitmap(needle, drawMatrix, particlePaint)
+            rainPaint.alpha = alpha
+            canvas.drawBitmap(needle, drawMatrix, rainPaint)
         }
-        particlePaint.alpha = 255
+        rainPaint.alpha = 255
     }
 
+    /**
+     * Draws the first [count] flakes of [SNOW_FLAKES] whose tier is in [tierMask]. Near flakes
+     * are large and very soft (out of focus), mid and far flakes smaller, softly round and
+     * brighter in the middle. Every fall picks a fresh lane, and wind carries all of them
+     * sideways by [windFrac] of the width.
+     */
     private fun drawSnowParticles(
         canvas: Canvas,
         width: Int,
         height: Int,
         t: Float,
-        startIndex: Int,
         count: Int,
+        tierMask: Int,
+        windFrac: Float,
         alphaScale: Float,
         isDaylight: Boolean
     ) {
-        val flakeBmp = if (isDaylight) snowFlakeDayBitmap else snowFlakeNightBitmap
-        if (flakeBmp == null || flakeBmp.isRecycled || count <= 0) return
+        val flakeBmp = (if (isDaylight) snowFlakeDayBitmap else snowFlakeNightBitmap)
+            ?.takeUnless { it.isRecycled } ?: return
+        val bokehBmp = (if (isDaylight) snowBokehDayBitmap else snowBokehNightBitmap)
+            ?.takeUnless { it.isRecycled } ?: flakeBmp
+        if (count <= 0) return
 
-        val tintScale = if (isDaylight) 1f else 0.88f
-        val endIndex = (startIndex + count).coerceAtMost(SNOW_FLAKES.size)
+        val windPx = windFrac * width
+        // Wider spawn span on the upwind side, so drifting flakes still cover the whole screen
+        val spawnLeft = -width * 0.06f - windPx.coerceAtLeast(0f)
+        val spawnSpan = width * 1.12f + abs(windPx)
+        val endIndex = count.coerceAtMost(SNOW_FLAKES.size)
 
-        for (i in startIndex until endIndex) {
+        for (i in 0 until endIndex) {
             val flake = SNOW_FLAKES[i]
-            val progress = (((t / flake.durationSec) + flake.phase) % 1f + 1f) % 1f
+            if (((1 shl flake.tier) and tierMask) == 0) continue
+
+            val cycles = t / flake.durationSec + flake.phase
+            val fall = floor(cycles)
+            val progress = cycles - fall
             val env = when {
                 progress < 0.10f -> progress / 0.10f
                 progress > 0.88f -> ((1f - progress) / 0.12f).coerceAtLeast(0f)
                 else -> 1f
             }
-            val alpha = (flake.opacity * env * alphaScale * tintScale * 255f).roundToInt().coerceIn(0, 255)
+            val alpha = (flake.opacity * env * alphaScale * 255f).roundToInt().coerceIn(0, 255)
             if (alpha <= 2) continue
 
-            val sway = sin(progress * PI * 2.0 + flake.phase * 6.28).toFloat() * flake.driftDp * density
-            val x = flake.xFrac * width + sway
+            val fallSeed = i + fall.toInt() * 7919
+            val swayPhase = progress * flake.swayCycles * 2.0 * PI + flake.phase * 6.28
+            val sway = sin(swayPhase).toFloat() * flake.swayDp * density
+            val x = spawnLeft + pseudoRand(fallSeed, 223) * spawnSpan + windPx * progress + sway
             val y = -height * 0.08f + height * 1.18f * progress
-            val sizePx = flake.sizeDp * density
-            val halfSize = sizePx * 0.5f
-            if (y + halfSize < 0f || y - halfSize > height || x + halfSize < 0f || x - halfSize > width) {
+            val half = flake.sizeDp * density * 0.5f
+            if (y + half < 0f || y - half > height || x + half < 0f || x - half > width) {
                 continue
             }
 
-            drawRect.set(x - halfSize, y - halfSize, x + halfSize, y + halfSize)
+            drawRect.set(x - half, y - half, x + half, y + half)
             particlePaint.alpha = alpha
-            canvas.drawBitmap(flakeBmp, null, drawRect, particlePaint)
+            canvas.drawBitmap(if (flake.tier == SNOW_TIER_NEAR) bokehBmp else flakeBmp, null, drawRect, particlePaint)
         }
         particlePaint.alpha = 255
     }
 
-    private fun drawLightningLayer(
-        canvas: Canvas,
-        width: Int,
-        height: Int,
-        t: Float,
-        alphaScale: Float,
-        isDaylight: Boolean
-    ): Float {
-        if (alphaScale <= 0.01f) return 0f
-
-        // Subtle, natural sheet-lightning flash across the screen (stronger contrast at night)
-        val cycleLen = 5.4f
+    /** Sheet-lightning brightness (0..1) at [t]: a double pulse at a random point of each cycle. */
+    private fun lightningFlicker(t: Float): Float {
+        val cycleLen = LIGHTNING_CYCLE_SECONDS
         val cycleIdx = (t / cycleLen).toInt()
         val phase = (t % cycleLen) / cycleLen
 
@@ -876,8 +1030,20 @@ class CssWeatherOverlayRenderer(
             else -> 0f
         }
         val flicker = max(pulse1, pulse2).coerceIn(0f, 1f)
-        if (flicker <= 0.01f) return 0f
+        return if (flicker <= 0.01f) 0f else flicker
+    }
 
+    /** Subtle, natural sheet-lightning flash across the screen (stronger contrast at night). */
+    private fun drawLightningFlash(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        t: Float,
+        flicker: Float,
+        alphaScale: Float,
+        isDaylight: Boolean
+    ) {
+        val cycleIdx = (t / LIGHTNING_CYCLE_SECONDS).toInt()
         val shiftX = (pseudoRand(cycleIdx, 733) - 0.5f) * width * 0.45f
         val flashGain = if (isDaylight) 0.66f else 0.88f
         canvas.save()
@@ -887,8 +1053,6 @@ class CssWeatherOverlayRenderer(
         canvas.drawRect(-shiftX, 0f, width.toFloat() - shiftX, height.toFloat(), shapePaint)
         canvas.restore()
         shapePaint.shader = null
-
-        return flicker * alphaScale
     }
 
     private fun drawFogLayers(
@@ -1169,6 +1333,12 @@ class CssWeatherOverlayRenderer(
         if (rainNeedleNightBitmap == null || rainNeedleNightBitmap?.isRecycled == true) {
             rainNeedleNightBitmap = bakeRainNeedleBitmap(isDaylight = false)
         }
+        if (rainSplashDayBitmap == null || rainSplashDayBitmap?.isRecycled == true) {
+            rainSplashDayBitmap = bakeRainSplashBitmap(isDaylight = true)
+        }
+        if (rainSplashNightBitmap == null || rainSplashNightBitmap?.isRecycled == true) {
+            rainSplashNightBitmap = bakeRainSplashBitmap(isDaylight = false)
+        }
 
         if (snowFlakeDayBitmap == null || snowFlakeDayBitmap?.isRecycled == true) {
             snowFlakeDayBitmap = bakeSnowFlakeBitmap(isDaylight = true)
@@ -1176,27 +1346,17 @@ class CssWeatherOverlayRenderer(
         if (snowFlakeNightBitmap == null || snowFlakeNightBitmap?.isRecycled == true) {
             snowFlakeNightBitmap = bakeSnowFlakeBitmap(isDaylight = false)
         }
+        if (snowBokehDayBitmap == null || snowBokehDayBitmap?.isRecycled == true) {
+            snowBokehDayBitmap = bakeSnowBokehBitmap(isDaylight = true)
+        }
+        if (snowBokehNightBitmap == null || snowBokehNightBitmap?.isRecycled == true) {
+            snowBokehNightBitmap = bakeSnowBokehBitmap(isDaylight = false)
+        }
 
-        if (starPinpointBitmap == null || starPinpointBitmap?.isRecycled == true) {
-            val size = 24
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            val r = size * 0.5f
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    r, r, r,
-                    intArrayOf(
-                        Color.argb(255, 255, 255, 255),
-                        Color.argb(175, 235, 244, 255),
-                        Color.argb(38, 195, 220, 255),
-                        Color.argb(0, 195, 220, 255)
-                    ),
-                    floatArrayOf(0f, 0.24f, 0.55f, 1f),
-                    Shader.TileMode.CLAMP
-                )
+        for (tint in 0 until STAR_TINTS) {
+            if (starBitmaps[tint]?.isRecycled != false) {
+                starBitmaps[tint] = bakeStarBitmap(tint)
             }
-            c.drawCircle(r, r, r, p)
-            starPinpointBitmap = bmp
         }
 
         if (moonDiscBitmap == null || moonDiscBitmap?.isRecycled == true) {
@@ -1204,6 +1364,11 @@ class CssWeatherOverlayRenderer(
         }
         if (sunRayBitmap == null || sunRayBitmap?.isRecycled == true) {
             sunRayBitmap = bakeSunRayBitmap(warmAlpha = 52)
+        }
+        for (style in 0 until FLARE_GHOST_STYLES) {
+            if (flareGhostBitmaps[style]?.isRecycled != false) {
+                flareGhostBitmaps[style] = bakeFlareGhostBitmap(style)
+            }
         }
     }
 
@@ -1260,15 +1425,29 @@ class CssWeatherOverlayRenderer(
 
         val moonX = 46f * density
         val moonY = 54f * density
+        // Moonlight scattered by the air: a wide, faint, cool glow...
         moonGlowOuterShader = RadialGradient(
-            moonX, moonY, 145f * density,
+            moonX, moonY, MOON_GLOW_RADIUS_DP * density,
             intArrayOf(
-                Color.argb(92, 224, 236, 255),
-                Color.argb(38, 180, 204, 240),
-                Color.argb(12, 130, 162, 214),
-                Color.argb(0, 130, 162, 214)
+                Color.argb(56, 200, 214, 240),
+                Color.argb(20, 200, 214, 240),
+                Color.argb(6, 200, 214, 240),
+                Color.argb(0, 200, 214, 240)
             ),
-            floatArrayOf(0f, 0.34f, 0.64f, 0.92f),
+            floatArrayOf(0f, 0.31f, 0.69f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        // ...and a tight corona that falls off fast, so it never reads as a flat disc
+        moonCoronaShader = RadialGradient(
+            moonX, moonY, MOON_CORONA_RADIUS_DP * density,
+            intArrayOf(
+                Color.argb(178, 236, 240, 250),
+                Color.argb(92, 236, 240, 250),
+                Color.argb(36, 236, 240, 250),
+                Color.argb(10, 236, 240, 250),
+                Color.argb(0, 236, 240, 250)
+            ),
+            floatArrayOf(0f, 0.30f, 0.46f, 0.71f, 1f),
             Shader.TileMode.CLAMP
         )
 
@@ -1319,49 +1498,55 @@ class CssWeatherOverlayRenderer(
         )
     }
 
+    /**
+     * A thin, sharp streak: a hairline core with a bright leading head at the bottom and a tail
+     * that fades out towards the top, plus a barely visible 1 px fringe so it stays smooth when
+     * scaled down. It is drawn with [rainPaint] (screen blending), so the colour brightens the
+     * scene instead of veiling it; night streaks are simply darker.
+     */
     private fun bakeRainNeedleBitmap(isDaylight: Boolean): Bitmap {
-        val w = 16
-        val h = 128
+        val w = 8
+        val h = 96
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = w * 0.5f
 
-        val tailR = if (isDaylight) 210 else 150
-        val tailG = if (isDaylight) 230 else 182
-        val tailB = if (isDaylight) 252 else 232
-        val tipR = if (isDaylight) 252 else 210
-        val tipG = if (isDaylight) 254 else 228
-        val tipB = 255
+        val tailR = if (isDaylight) 196 else 120
+        val tailG = if (isDaylight) 214 else 140
+        val tailB = if (isDaylight) 236 else 176
+        val headR = if (isDaylight) 255 else 196
+        val headG = if (isDaylight) 255 else 212
+        val headB = if (isDaylight) 255 else 238
 
-        val auraPath = android.graphics.Path().apply {
-            moveTo(cx - 0.5f, 4f)
-            lineTo(cx + 0.5f, 4f)
-            lineTo(cx + 3.4f, h - 10f)
+        val fringePath = android.graphics.Path().apply {
+            moveTo(cx - 0.4f, 6f)
+            lineTo(cx + 0.4f, 6f)
+            lineTo(cx + 2.4f, h - 8f)
             lineTo(cx, h - 2f)
-            lineTo(cx - 3.4f, h - 10f)
+            lineTo(cx - 2.4f, h - 8f)
             close()
         }
-        val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val fringePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, 0f, h.toFloat(),
                 intArrayOf(
                     Color.argb(0, tailR, tailG, tailB),
-                    Color.argb(if (isDaylight) 46 else 38, tailR, tailG, tailB),
-                    Color.argb(if (isDaylight) 92 else 74, tipR, tipG, tipB),
-                    Color.argb(0, tipR, tipG, tipB)
+                    Color.argb(18, tailR, tailG, tailB),
+                    Color.argb(52, headR, headG, headB),
+                    Color.argb(0, headR, headG, headB)
                 ),
-                floatArrayOf(0f, 0.45f, 0.88f, 1f),
+                floatArrayOf(0f, 0.5f, 0.9f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        c.drawPath(auraPath, auraPaint)
+        c.drawPath(fringePath, fringePaint)
 
         val corePath = android.graphics.Path().apply {
-            moveTo(cx - 0.25f, 8f)
-            lineTo(cx + 0.25f, 8f)
-            lineTo(cx + 1.55f, h - 11f)
-            lineTo(cx, h - 4f)
-            lineTo(cx - 1.55f, h - 11f)
+            moveTo(cx - 0.15f, 4f)
+            lineTo(cx + 0.15f, 4f)
+            lineTo(cx + 1.2f, h - 9f)
+            lineTo(cx, h - 3f)
+            lineTo(cx - 1.2f, h - 9f)
             close()
         }
         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1369,44 +1554,79 @@ class CssWeatherOverlayRenderer(
                 0f, 0f, 0f, h.toFloat(),
                 intArrayOf(
                     Color.argb(0, tailR, tailG, tailB),
-                    Color.argb(if (isDaylight) 125 else 102, tailR, tailG, tailB),
-                    Color.argb(if (isDaylight) 235 else 198, tipR, tipG, tipB),
-                    Color.argb(0, tipR, tipG, tipB)
+                    Color.argb(96, tailR, tailG, tailB),
+                    Color.argb(220, headR, headG, headB),
+                    Color.argb(255, headR, headG, headB),
+                    Color.argb(0, headR, headG, headB)
                 ),
-                floatArrayOf(0.05f, 0.52f, 0.90f, 1f),
+                floatArrayOf(0f, 0.42f, 0.82f, 0.93f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         c.drawPath(corePath, corePaint)
 
-        val tipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(if (isDaylight) 245 else 212, tipR, tipG, tipB)
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(255, headR, headG, headB)
         }
-        c.drawCircle(cx, h - 10.5f, 1.65f, tipPaint)
+        c.drawCircle(cx, h - 8.5f, 1.25f, headPaint)
         return bmp
     }
 
-    private fun bakeSnowFlakeBitmap(isDaylight: Boolean): Bitmap {
-        val size = 48
+    /**
+     * Splash of a drop hitting the ground: a flat, open ring with a few droplets thrown up and
+     * outwards. Drawn small (a few dp) and short-lived, with screen blending like the streaks.
+     */
+    private fun bakeRainSplashBitmap(isDaylight: Boolean): Bitmap {
+        val w = 48
+        val h = 24
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val r = if (isDaylight) 236 else 176
+        val g = if (isDaylight) 244 else 192
+        val b = if (isDaylight) 255 else 224
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+            color = Color.argb(200, r, g, b)
+        }
+        // Only the front half of the ring is bright; the back half is fainter
+        val ringBounds = RectF(4f, h - 10f, w - 4f, h - 2f)
+        c.drawArc(ringBounds, 0f, 180f, false, ringPaint)
+        ringPaint.color = Color.argb(90, r, g, b)
+        c.drawArc(ringBounds, 180f, 180f, false, ringPaint)
+
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, r, g, b) }
+        c.drawCircle(w * 0.5f, 4f, 1.5f, dotPaint)
+        c.drawCircle(w * 0.27f, 8f, 1.2f, dotPaint)
+        c.drawCircle(w * 0.74f, 7f, 1.3f, dotPaint)
+        dotPaint.color = Color.argb(150, r, g, b)
+        c.drawCircle(w * 0.12f, 12f, 1.0f, dotPaint)
+        c.drawCircle(w * 0.88f, 11.5f, 1.0f, dotPaint)
+        return bmp
+    }
+
+    /** Pinpoint star with a tight glow; [tint] 0 = cool blue-white, 1 = white, 2 = warm. */
+    private fun bakeStarBitmap(tint: Int): Bitmap {
+        val size = 24
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val r = size * 0.5f
-        val coreR = if (isDaylight) 255 else 222
-        val coreG = if (isDaylight) 255 else 235
-        val coreB = 255
-        val haloR = if (isDaylight) 225 else 168
-        val haloG = if (isDaylight) 238 else 198
-        val haloB = if (isDaylight) 255 else 245
+        val (hr, hg, hb) = when (tint) {
+            0 -> Triple(180, 208, 255)
+            1 -> Triple(226, 236, 255)
+            else -> Triple(255, 222, 176)
+        }
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 r, r, r,
                 intArrayOf(
-                    Color.argb(if (isDaylight) 255 else 235, coreR, coreG, coreB),
-                    Color.argb(if (isDaylight) 225 else 195, coreR, coreG, coreB),
-                    Color.argb(if (isDaylight) 90 else 75, haloR, haloG, haloB),
-                    Color.argb(0, haloR, haloG, haloB)
+                    Color.argb(255, 255, 255, 255),
+                    Color.argb(185, hr, hg, hb),
+                    Color.argb(34, hr, hg, hb),
+                    Color.argb(0, hr, hg, hb)
                 ),
-                floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                floatArrayOf(0f, 0.20f, 0.50f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
@@ -1414,44 +1634,143 @@ class CssWeatherOverlayRenderer(
         return bmp
     }
 
+    /**
+     * Mid/far flake: a softly round puff, brightest in the middle and fading smoothly to the edge
+     * (no hard dot, no ring), so a small flake reads as snow rather than as a pixel.
+     */
+    private fun bakeSnowFlakeBitmap(isDaylight: Boolean): Bitmap {
+        val size = 32
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val r = size * 0.5f
+        val cr = if (isDaylight) 255 else 220
+        val cg = if (isDaylight) 255 else 230
+        val cb = if (isDaylight) 255 else 246
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                r, r, r,
+                intArrayOf(
+                    Color.argb(255, cr, cg, cb),
+                    Color.argb(240, cr, cg, cb),
+                    Color.argb(170, cr, cg, cb),
+                    Color.argb(60, cr, cg, cb),
+                    Color.argb(0, cr, cg, cb)
+                ),
+                floatArrayOf(0f, 0.35f, 0.6f, 0.82f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawCircle(r, r, r, p)
+        return bmp
+    }
+
+    /**
+     * Near flake, out of focus: a large, very soft blob with a gentle plateau in the middle and a
+     * long feathered falloff. Deliberately no bright rim, which made flakes look like bubbles.
+     */
+    private fun bakeSnowBokehBitmap(isDaylight: Boolean): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val r = size * 0.5f
+        val cr = if (isDaylight) 250 else 204
+        val cg = if (isDaylight) 252 else 218
+        val cb = if (isDaylight) 255 else 242
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                r, r, r,
+                intArrayOf(
+                    Color.argb(230, cr, cg, cb),
+                    Color.argb(215, cr, cg, cb),
+                    Color.argb(140, cr, cg, cb),
+                    Color.argb(50, cr, cg, cb),
+                    Color.argb(0, cr, cg, cb)
+                ),
+                floatArrayOf(0f, 0.3f, 0.55f, 0.8f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawCircle(r, r, r, p)
+        return bmp
+    }
+
+    /**
+     * Full moon disc: opaque, with a crisp limb, dark maria, brighter highlands and fine crater
+     * grain, and only slight limb darkening (a full moon is lit almost evenly). The glow around
+     * it is drawn separately with screened shaders.
+     */
     private fun bakeMoonBitmap(): Bitmap {
-        val size = 128
+        val size = 192
         val pixels = IntArray(size * size)
         val half = size * 0.5f
-        val discRadius = size * 0.40f
+        val discRadius = size * 0.42f
 
         for (y in 0 until size) {
             val dy = (y - half) / discRadius
             for (x in 0 until size) {
                 val dx = (x - half) / discRadius
                 val r = sqrt(dx * dx + dy * dy)
-                if (r > 1.18f) continue
-
-                // Feathered atmospheric outer halo blending smoothly into night sky
-                val discEdge = 1f - CloudBitmapBaker.smoothstep(0.84f, 1.04f, r)
-                val aura = (1f - CloudBitmapBaker.smoothstep(0.75f, 1.18f, r)) * 0.24f
-                val alpha = max(discEdge, aura).coerceIn(0f, 1f)
+                if (r > 1.0f) continue
+                val alpha = 1f - CloudBitmapBaker.smoothstep(0.975f, 1.0f, r)
                 if (alpha <= 0.002f) continue
 
-                // Subtle 3D spherical lighting toward top-left + gentle lunar maria surface texture
-                val nx = (x / size.toFloat())
-                val ny = (y / size.toFloat())
-                val maria = CloudBitmapBaker.fbm2d(nx * 4.2f + 1.1f, ny * 4.2f + 2.7f, seed = 89, octaves = 3)
-                val fineSurface = CloudBitmapBaker.fbm2d(nx * 9.5f, ny * 9.5f, seed = 137, octaves = 2)
-                val textureFactor = 0.78f + 0.16f * maria + 0.06f * fineSurface
+                val nx = x / size.toFloat()
+                val ny = y / size.toFloat()
+                val maria = CloudBitmapBaker.smoothstep(
+                    0.50f, 0.64f,
+                    CloudBitmapBaker.fbm2d(nx * 3f + 1.1f, ny * 3f + 2.7f, seed = 89, octaves = 4)
+                )
+                val highlands = CloudBitmapBaker.fbm2d(nx * 12f, ny * 12f, seed = 137, octaves = 3)
+                val craters = CloudBitmapBaker.fbm2d(nx * 28f + 5f, ny * 28f + 3f, seed = 173, octaves = 2)
+                val albedo = 0.94f - 0.30f * maria + (highlands - 0.5f) * 0.14f + (craters - 0.5f) * 0.08f
+                val limb = 1f - 0.20f * r * r
+                val lum = (albedo * limb).coerceIn(0f, 1f)
 
-                val directionalLight = ((-dx * 0.56f - dy * 0.46f) + 0.62f).coerceIn(0.24f, 1.0f)
-                val limbDarkening = (1f - r * r * 0.22f).coerceIn(0.68f, 1f)
-                val lum = (directionalLight * textureFactor * limbDarkening).coerceIn(0.20f, 1.0f)
-
-                val red = (148 + (246 - 148) * lum).roundToInt().coerceIn(0, 255)
-                val green = (168 + (250 - 168) * lum).roundToInt().coerceIn(0, 255)
-                val blue = (204 + (255 - 204) * lum).roundToInt().coerceIn(0, 255)
-                val a = (alpha * 240f).roundToInt().coerceIn(0, 255)
-                pixels[y * size + x] = Color.argb(a, red, green, blue)
+                val red = (128 + (246 - 128) * lum).roundToInt().coerceIn(0, 255)
+                val green = (132 + (243 - 132) * lum).roundToInt().coerceIn(0, 255)
+                val blue = (142 + (234 - 142) * lum).roundToInt().coerceIn(0, 255)
+                pixels[y * size + x] = Color.argb((alpha * 255f).roundToInt(), red, green, blue)
             }
         }
         return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * One lens-ghost texture: 0 = warm soft disc, 1 = cyan disc, 2 = violet ring, 3 = green-gold
+     * disc. Ghost discs are nearly flat with a slightly brighter edge, like real aperture ghosts.
+     */
+    private fun bakeFlareGhostBitmap(style: Int): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val r = size * 0.5f
+        val (cr, cg, cb) = when (style) {
+            0 -> Triple(255, 214, 150)
+            1 -> Triple(150, 222, 255)
+            2 -> Triple(200, 160, 255)
+            else -> Triple(196, 255, 170)
+        }
+        val stops = if (style == 2) {
+            // Thin ring with an empty centre
+            intArrayOf(
+                Color.argb(0, cr, cg, cb),
+                Color.argb(0, cr, cg, cb),
+                Color.argb(230, cr, cg, cb),
+                Color.argb(0, cr, cg, cb)
+            ) to floatArrayOf(0f, 0.70f, 0.86f, 1f)
+        } else {
+            intArrayOf(
+                Color.argb(150, cr, cg, cb),
+                Color.argb(170, cr, cg, cb),
+                Color.argb(215, cr, cg, cb),
+                Color.argb(0, cr, cg, cb)
+            ) to floatArrayOf(0f, 0.62f, 0.84f, 1f)
+        }
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(r, r, r, stops.first, stops.second, Shader.TileMode.CLAMP)
+        }
+        c.drawCircle(r, r, r, p)
+        return bmp
     }
 
     private fun bakeSunRayBitmap(warmAlpha: Int): Bitmap {
@@ -1547,16 +1866,30 @@ class CssWeatherOverlayRenderer(
         rainNeedleDayBitmap = null
         rainNeedleNightBitmap.drop()
         rainNeedleNightBitmap = null
+        rainSplashDayBitmap.drop()
+        rainSplashDayBitmap = null
+        rainSplashNightBitmap.drop()
+        rainSplashNightBitmap = null
         snowFlakeDayBitmap.drop()
         snowFlakeDayBitmap = null
         snowFlakeNightBitmap.drop()
         snowFlakeNightBitmap = null
-        starPinpointBitmap.drop()
-        starPinpointBitmap = null
+        snowBokehDayBitmap.drop()
+        snowBokehDayBitmap = null
+        snowBokehNightBitmap.drop()
+        snowBokehNightBitmap = null
+        for (tint in 0 until STAR_TINTS) {
+            starBitmaps[tint].drop()
+            starBitmaps[tint] = null
+        }
         moonDiscBitmap.drop()
         moonDiscBitmap = null
         sunRayBitmap.drop()
         sunRayBitmap = null
+        for (style in 0 until FLARE_GHOST_STYLES) {
+            flareGhostBitmaps[style].drop()
+            flareGhostBitmaps[style] = null
+        }
         shaderCacheW = 0
         shaderCacheH = 0
     }
@@ -1566,6 +1899,35 @@ class CssWeatherOverlayRenderer(
         const val FADE_IN_SECONDS = 0.35f
         const val FADE_OUT_SECONDS = 0.80f
         private const val NIGHT_AMBIENCE_END = 0.85f
+        private const val LIGHTNING_CYCLE_SECONDS = 5.4f
+
+        internal const val MAX_SNOW_FLAKES = 150
+        private const val FLARE_GHOST_STYLES = 4
+        private const val STAR_TINTS = 3
+        private const val MOON_GLOW_RADIUS_DP = 160f
+        private const val MOON_CORONA_RADIUS_DP = 70f
+        private const val METEOR_SLOT_SECONDS = 11f
+        private const val METEOR_SECONDS = 0.75f
+        private const val METEOR_CHANCE = 0.7f
+        private const val SNOW_TIER_FAR = 0
+        private const val SNOW_TIER_MID = 1
+        private const val SNOW_TIER_NEAR = 2
+        private const val SNOW_MASK_FAR = 1 shl SNOW_TIER_FAR
+        private const val SNOW_MASK_FRONT = (1 shl SNOW_TIER_MID) or (1 shl SNOW_TIER_NEAR)
+        private const val SNOW_MASK_ALL = SNOW_MASK_FAR or SNOW_MASK_FRONT
+
+        internal const val MAX_RAIN_DROPS = 420
+        private const val RAIN_TIER_FAR = 0
+        private const val RAIN_TIER_MID = 1
+        private const val RAIN_TIER_NEAR = 2
+        private const val RAIN_MASK_FAR = 1 shl RAIN_TIER_FAR
+        private const val RAIN_MASK_FRONT = (1 shl RAIN_TIER_MID) or (1 shl RAIN_TIER_NEAR)
+        private const val RAIN_MASK_ALL = RAIN_MASK_FAR or RAIN_MASK_FRONT
+        /** Lifetime of a splash ring in the bottom band. */
+        private const val RAIN_SPLASH_SECONDS = 0.14f
+        /** Splashes land between these fractions of the screen height. */
+        private const val RAIN_SPLASH_TOP = 0.84f
+        private const val RAIN_SPLASH_BOTTOM = 0.99f
 
         /** Light navy-black veil over the user's wallpaper at night (alpha 41/255 ≈ 16%). */
         val NIGHT_DIM_COLOR: Int = Color.argb(41, 6, 10, 24)
@@ -1642,72 +2004,170 @@ class CssWeatherOverlayRenderer(
             val sizeDp: Float,
             val periodSec: Float,
             val phase: Float,
-            val magnitude: Float
+            val magnitude: Float,
+            /** Colour temperature, see [bakeStarBitmap]. */
+            val tint: Int
         )
 
         private data class RainDropSpec(
-            val xFrac: Float,
+            /** [RAIN_TIER_FAR], [RAIN_TIER_MID] or [RAIN_TIER_NEAR]. */
+            val tier: Int,
             val phase: Float,
             val durationSec: Float,
             val widthDp: Float,
             val lengthDp: Float,
-            val baseAlpha: Float
+            val baseAlpha: Float,
+            /** Chance per fall to end in a splash in the bottom band instead of leaving the screen. */
+            val splashChance: Float
+        )
+
+        private data class FlareGhostSpec(
+            /** Position along the sun-to-centre axis: 0 = sun, 1 = screen centre. */
+            val axisPos: Float,
+            val radiusDp: Float,
+            val alpha: Float,
+            /** Texture, see [bakeFlareGhostBitmap]. */
+            val style: Int
+        )
+
+        private val FLARE_GHOSTS = listOf(
+            FlareGhostSpec(axisPos = 0.46f, radiusDp = 6f, alpha = 0.30f, style = 0),
+            FlareGhostSpec(axisPos = 0.66f, radiusDp = 15f, alpha = 0.14f, style = 1),
+            FlareGhostSpec(axisPos = 0.92f, radiusDp = 4f, alpha = 0.32f, style = 0),
+            FlareGhostSpec(axisPos = 1.22f, radiusDp = 30f, alpha = 0.10f, style = 2),
+            FlareGhostSpec(axisPos = 1.48f, radiusDp = 11f, alpha = 0.16f, style = 3),
+            FlareGhostSpec(axisPos = 1.78f, radiusDp = 20f, alpha = 0.09f, style = 1)
         )
 
         private data class SnowFlakeSpec(
-            val xFrac: Float,
+            /** [SNOW_TIER_FAR], [SNOW_TIER_MID] or [SNOW_TIER_NEAR]. */
+            val tier: Int,
             val phase: Float,
             val durationSec: Float,
             val sizeDp: Float,
-            val driftDp: Float,
+            val swayDp: Float,
+            /** Side-to-side sways per fall. */
+            val swayCycles: Float,
             val opacity: Float
         )
 
-        private val STARS: List<StarSpec> = List(34) { idx ->
+        /**
+         * A real night sky: a few bright stars, many faint ones, and a mix of colour temperatures
+         * (most white, some blue-white, a few warm).
+         */
+        private val STARS: List<StarSpec> = List(110) { idx ->
             val r1 = pseudoRand(idx, 11)
             val r2 = pseudoRand(idx, 23)
             val r3 = pseudoRand(idx, 37)
             val r4 = pseudoRand(idx, 53)
+            val r5 = pseudoRand(idx, 67)
+            val bright = idx < 8
             StarSpec(
-                xFrac = 0.06f + r1 * 0.89f,
+                xFrac = 0.04f + r1 * 0.92f,
                 yFrac = 0.03f + r2 * 0.52f,
-                sizeDp = 0.85f + r3 * 0.65f,
+                sizeDp = if (bright) 1.25f + r3 * 0.45f else 0.55f + r3 * 0.55f,
                 periodSec = 3.0f + r4 * 3.2f,
                 phase = r1 * 6.283f,
-                magnitude = if (idx < 6) 0.90f + r3 * 0.10f else 0.44f + r4 * 0.42f
+                magnitude = if (bright) 0.90f + r3 * 0.10f else 0.22f + r4 * 0.48f,
+                tint = when {
+                    r5 < 0.22f -> 0
+                    r5 > 0.86f -> 2
+                    else -> 1
+                }
             )
         }
 
-        private val RAIN_DROPS: List<RainDropSpec> = List(145) { idx ->
-            val isForeground = idx % 3 == 0
-            val r1 = pseudoRand(idx, 101)
+        /**
+         * Thin, sharp streaks in three depth tiers. Tiers are interleaved by index (1 near, 3 mid,
+         * 4 far in every 8) so any prefix the particle budget keeps has the same depth mix. Streaks
+         * are at least as long as the distance a drop covers in one 30 fps frame, so live rendering
+         * shows continuous motion instead of drops that jump from place to place.
+         */
+        private val RAIN_DROPS: List<RainDropSpec> = List(MAX_RAIN_DROPS) { idx ->
+            val tier = when (idx % 8) {
+                0 -> RAIN_TIER_NEAR
+                2, 5, 7 -> RAIN_TIER_MID
+                else -> RAIN_TIER_FAR
+            }
             val r2 = pseudoRand(idx, 131)
             val r3 = pseudoRand(idx, 157)
             val r4 = pseudoRand(idx, 181)
-            RainDropSpec(
-                xFrac = r1,
-                phase = r2,
-                durationSec = if (isForeground) 1.08f + r3 * 0.36f else 1.48f + r3 * 0.48f,
-                widthDp = if (isForeground) 2.9f + r3 * 0.8f else 1.8f + r3 * 0.5f,
-                lengthDp = if (isForeground) 62f + r4 * 26f else 38f + r4 * 18f,
-                baseAlpha = if (isForeground) 0.88f else 0.44f
-            )
+            val r5 = pseudoRand(idx, 199)
+            when (tier) {
+                RAIN_TIER_NEAR -> RainDropSpec(
+                    tier = tier,
+                    phase = r2,
+                    durationSec = 0.78f + r3 * 0.14f,
+                    widthDp = 1.5f + r4 * 0.4f,
+                    lengthDp = 40f + r3 * 18f,
+                    baseAlpha = 0.75f + r5 * 0.25f,
+                    splashChance = 0.55f
+                )
+                RAIN_TIER_MID -> RainDropSpec(
+                    tier = tier,
+                    phase = r2,
+                    durationSec = 1.05f + r3 * 0.22f,
+                    widthDp = 1.0f + r4 * 0.3f,
+                    lengthDp = 28f + r3 * 12f,
+                    baseAlpha = 0.50f + r5 * 0.25f,
+                    splashChance = 0.35f
+                )
+                else -> RainDropSpec(
+                    tier = tier,
+                    phase = r2,
+                    durationSec = 1.40f + r3 * 0.28f,
+                    widthDp = 0.7f + r4 * 0.2f,
+                    lengthDp = 18f + r3 * 8f,
+                    // A few far drops catch the light much more than the rest
+                    baseAlpha = if (r5 > 0.9f) 0.55f else 0.25f + r5 * 0.20f,
+                    splashChance = 0f
+                )
+            }
         }
 
-        private val SNOW_FLAKES: List<SnowFlakeSpec> = List(92) { idx ->
-            val isNear = idx % 3 == 0
-            val r1 = pseudoRand(idx, 211)
+        /**
+         * Three depth tiers interleaved by index (1 near, 4 mid, 3 far in every 8). Mid flakes
+         * carry the look; too many tiny far flakes read as dust rather than snow.
+         */
+        private val SNOW_FLAKES: List<SnowFlakeSpec> = List(MAX_SNOW_FLAKES) { idx ->
+            val tier = when (idx % 8) {
+                0 -> SNOW_TIER_NEAR
+                2, 3, 5, 7 -> SNOW_TIER_MID
+                else -> SNOW_TIER_FAR
+            }
             val r2 = pseudoRand(idx, 241)
             val r3 = pseudoRand(idx, 271)
             val r4 = pseudoRand(idx, 307)
-            SnowFlakeSpec(
-                xFrac = -0.04f + r1 * 1.08f,
-                phase = r2,
-                durationSec = if (isNear) 6.5f + r3 * 3.8f else 10.5f + r3 * 7.5f,
-                sizeDp = if (isNear) 9.5f + r4 * 6.5f else 4.5f + r4 * 4.0f,
-                driftDp = -36f + r4 * 72f,
-                opacity = if (isNear) 0.90f else 0.50f + r3 * 0.38f
-            )
+            val r5 = pseudoRand(idx, 331)
+            when (tier) {
+                SNOW_TIER_NEAR -> SnowFlakeSpec(
+                    tier = tier,
+                    phase = r2,
+                    durationSec = 5.6f + r3 * 1.6f,
+                    sizeDp = 13f + r4 * 5f,
+                    swayDp = 16f + r5 * 10f,
+                    swayCycles = 0.8f,
+                    opacity = 0.55f + r5 * 0.15f
+                )
+                SNOW_TIER_MID -> SnowFlakeSpec(
+                    tier = tier,
+                    phase = r2,
+                    durationSec = 8.5f + r3 * 2.5f,
+                    sizeDp = 7.0f + r4 * 3.0f,
+                    swayDp = 10f + r5 * 10f,
+                    swayCycles = 1.0f,
+                    opacity = 0.85f + r5 * 0.15f
+                )
+                else -> SnowFlakeSpec(
+                    tier = tier,
+                    phase = r2,
+                    durationSec = 12f + r3 * 4f,
+                    sizeDp = 4.0f + r4 * 2.0f,
+                    swayDp = 6f + r5 * 6f,
+                    swayCycles = 1.0f,
+                    opacity = 0.60f + r5 * 0.20f
+                )
+            }
         }
 
         private fun pseudoRand(index: Int, salt: Int): Float {
@@ -1757,8 +2217,9 @@ class CssWeatherOverlayRenderer(
             windSpeedKmh: Float
         ): EffectRenderProfile {
             val safeIntensity = intensity.coerceIn(0f, 1f)
-            val windBoost = (windSpeedKmh / 45f).coerceIn(0f, 1f) * 4.5f
-            val slant = 11f + windBoost
+            // Calm rain falls almost straight down; wind tilts it by up to 9 degrees more
+            val windBoost = (windSpeedKmh / 45f).coerceIn(0f, 1f) * 9f
+            val slant = 3f + windBoost
 
             return when (effectType) {
                 WeatherEffectType.CLEAR_DAY -> EffectRenderProfile(
@@ -1768,8 +2229,9 @@ class CssWeatherOverlayRenderer(
                 )
                 WeatherEffectType.CLEAR_NIGHT -> EffectRenderProfile(
                     showMoonAndStars = true,
+                    showShootingStars = true,
                     moonStarsStrength = 0.65f + 0.35f * safeIntensity,
-                    moonDiscAlphaScale = 0.80f
+                    moonDiscAlphaScale = 1.0f
                 )
                 WeatherEffectType.PARTLY_CLOUDY -> EffectRenderProfile(
                     showSun = isDaylight,
@@ -1777,7 +2239,7 @@ class CssWeatherOverlayRenderer(
                     includeLensHalos = false,
                     showMoonAndStars = !isDaylight,
                     moonStarsStrength = if (!isDaylight) 0.42f + 0.22f * safeIntensity else 0f,
-                    moonDiscAlphaScale = 0.54f,
+                    moonDiscAlphaScale = 0.90f,
                     cloudLayers = listOf(
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.02f, opacity = 0.42f, flipHorizontal = true, heightFraction = 0.21f),
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 1, topFraction = 0.00f, opacity = 0.78f, flipHorizontal = false, heightFraction = 0.24f)
@@ -1801,9 +2263,9 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 1, topFraction = -0.03f, opacity = 0.84f, flipHorizontal = false, heightFraction = 0.34f),
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.04f, opacity = 0.62f, flipHorizontal = true, heightFraction = 0.30f)
                     ),
-                    rainCount = (22 + 24 * safeIntensity).roundToInt().coerceIn(16, 48),
+                    rainCount = (60 + 50 * safeIntensity).roundToInt().coerceIn(60, 110),
                     rainSpeedScale = 0.78f,
-                    rainAlphaScale = 0.72f,
+                    rainAlphaScale = 0.80f,
                     rainSlantDeg = slant * 0.85f
                 )
                 WeatherEffectType.RAIN -> EffectRenderProfile(
@@ -1811,9 +2273,9 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.HEAVY, driftIndex = 1, topFraction = -0.03f, opacity = 0.88f, flipHorizontal = false, heightFraction = 0.36f),
                         CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = -0.02f, opacity = 0.74f, flipHorizontal = true, heightFraction = 0.34f)
                     ),
-                    rainCount = (54 + 42 * safeIntensity).roundToInt().coerceIn(40, 100),
+                    rainCount = (180 + 100 * safeIntensity).roundToInt().coerceIn(180, 280),
                     rainSpeedScale = 1.0f,
-                    rainAlphaScale = 0.94f,
+                    rainAlphaScale = 1.0f,
                     rainSlantDeg = slant
                 )
                 WeatherEffectType.HEAVY_RAIN -> EffectRenderProfile(
@@ -1821,7 +2283,7 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.STORM, driftIndex = 1, topFraction = -0.03f, opacity = 0.82f, flipHorizontal = false, heightFraction = 0.38f),
                         CloudLayerSpec(CloudTone.HEAVY, driftIndex = 2, topFraction = -0.04f, opacity = 0.86f, flipHorizontal = true, heightFraction = 0.35f)
                     ),
-                    rainCount = (92 + 50 * safeIntensity).roundToInt().coerceIn(72, 145),
+                    rainCount = (300 + 120 * safeIntensity).roundToInt().coerceIn(300, MAX_RAIN_DROPS),
                     rainSpeedScale = 1.24f,
                     rainAlphaScale = 1.0f,
                     rainSlantDeg = slant + 1.5f
@@ -1831,7 +2293,7 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.STORM, driftIndex = 1, topFraction = -0.02f, opacity = 0.94f, flipHorizontal = false, heightFraction = 0.40f),
                         CloudLayerSpec(CloudTone.HEAVY, driftIndex = 2, topFraction = -0.04f, opacity = 0.76f, flipHorizontal = true, heightFraction = 0.36f)
                     ),
-                    rainCount = (88 + 52 * safeIntensity).roundToInt().coerceIn(70, 145),
+                    rainCount = (280 + 120 * safeIntensity).roundToInt().coerceIn(280, 400),
                     rainSpeedScale = 1.22f,
                     rainAlphaScale = 1.0f,
                     rainSlantDeg = slant + 2.0f,
@@ -1842,7 +2304,8 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 1, topFraction = -0.03f, opacity = 0.80f, flipHorizontal = false, heightFraction = 0.34f),
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.04f, opacity = 0.68f, flipHorizontal = true, heightFraction = 0.30f)
                     ),
-                    snowCount = (54 + 38 * safeIntensity).roundToInt().coerceIn(45, 92)
+                    snowCount = (90 + 60 * safeIntensity).roundToInt().coerceIn(90, MAX_SNOW_FLAKES),
+                    snowWindFrac = (windSpeedKmh / 45f).coerceIn(0f, 1f) * 0.18f
                 )
             }
         }

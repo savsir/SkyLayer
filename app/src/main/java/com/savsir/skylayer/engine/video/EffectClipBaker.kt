@@ -52,10 +52,12 @@ internal class EffectClipBaker(
             autoFadeEnabled = true,
             usePreviewOverride = false,
             smoothPrecipitation = true,
+            offlineBake = true,
             clockNs = { fakeNowNs }
         )
         renderer.updateSnapshot(snapshot)
-        renderer.awaitEffectAssets(timeoutMs = 8_000L)
+        // Cloud textures are large and CPU-baked; slow devices need a while for the first bake
+        renderer.awaitEffectAssets(timeoutMs = 20_000L)
 
         val (codec, mime) = createEncoder(w, h)
             ?: error("No hardware encoder accepts ${w}x$h @ $FPS fps")
@@ -235,15 +237,17 @@ internal class EffectClipBaker(
             (width.toLong() * height * FPS * 0.14).toLong().coerceIn(8_000_000L, 45_000_000L).toInt()
 
         /**
-         * Wind only tilts rain (11° calm to 15.5° at 45 km/h and above). Other effects ignore it,
-         * and for rain a step of about one degree is not visible, so small wind changes between
-         * weather syncs must not trigger a new bake.
+         * Wind tilts rain (3° calm to 12° at 45 km/h and above) and carries snow sideways (up to
+         * 18% of the width per fall). Other effects ignore it. Buckets of about two degrees of
+         * rain tilt are hardly visible, so small wind changes between weather syncs must not
+         * trigger a new bake.
          */
         private fun windBucket(snapshot: SkyLayerSnapshot): Int = when (snapshot.activeEffectType) {
             WeatherEffectType.DRIZZLE,
             WeatherEffectType.RAIN,
             WeatherEffectType.HEAVY_RAIN,
-            WeatherEffectType.THUNDERSTORM ->
+            WeatherEffectType.THUNDERSTORM,
+            WeatherEffectType.SNOW ->
                 (snapshot.weather.windSpeedKmh / 45.0).coerceIn(0.0, 1.0).times(4.5).roundToInt()
             else -> 0
         }

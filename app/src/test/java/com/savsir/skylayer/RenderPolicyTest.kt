@@ -75,6 +75,14 @@ class RenderPolicyTest {
     }
 
     @Test
+    fun `offline bakes use the full particle budget only while cool`() {
+        assertEquals(1.0f, RenderPolicy.particleScale(false, 0, offline = true), 0.0001f)
+        assertEquals(0.65f, RenderPolicy.particleScale(true, 0, offline = true), 0.0001f)
+        assertEquals(0.70f, RenderPolicy.particleScale(false, 1, offline = true), 0.0001f)
+        assertEquals(0.60f, RenderPolicy.particleScale(false, 2, offline = true), 0.0001f)
+    }
+
+    @Test
     fun `thermal status maps to coarse level`() {
         assertEquals(0, ThermalMonitor.levelForStatus(0)) // NONE
         assertEquals(1, ThermalMonitor.levelForStatus(1)) // LIGHT

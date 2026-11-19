@@ -41,6 +41,7 @@ import kotlin.math.roundToInt
 
 /** The looping preview freezes after this long without any interaction, so it cannot heat the device. */
 private const val PREVIEW_IDLE_PAUSE_NS = 30_000_000_000L
+private const val PREVIEW_WAKE_SLACK_MS = 4L
 
 @Composable
 fun WeatherPreviewSurface(
@@ -143,7 +144,10 @@ fun WeatherPreviewSurface(
                 }
                 if (!currentHasPendingEdit && lastRenderedNanos != 0L) {
                     val intervalNs = renderer.recommendedFrameIntervalMs(currentIsThrottled) * 1_000_000L
-                    val remainingMs = (intervalNs - (System.nanoTime() - lastRenderedNanos)) / 1_000_000L
+                    // Wake a little early so withFrameNanos catches the VSync the frame is due on;
+                    // a late wake-up would slip by a whole VSync and make the motion judder.
+                    val remainingMs = (intervalNs - (System.nanoTime() - lastRenderedNanos)) / 1_000_000L -
+                        PREVIEW_WAKE_SLACK_MS
                     if (remainingMs > 1L) delay(remainingMs)
                 }
                 withFrameNanos { frameNanos ->

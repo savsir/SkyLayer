@@ -48,8 +48,9 @@ object CloudBitmapBaker {
     fun bakeCloudBitmap(
         tone: CloudTone,
         isDaylight: Boolean,
-        width: Int = 560,
-        height: Int = 224
+        // Stretched across ~1.4x the screen width, so this keeps billows crisp on 1080p+ panels
+        width: Int = 1120,
+        height: Int = 448
     ): Bitmap {
         val safeW = width.coerceAtLeast(32)
         val safeH = height.coerceAtLeast(32)
@@ -129,7 +130,8 @@ object CloudBitmapBaker {
             }
         }
 
-        // Soft anti-alias smoothing (slightly silkier for airy fair-weather cumulus)
+        // Soft anti-alias smoothing (slightly silkier for airy fair-weather cumulus); radii are
+        // in texture pixels, so at the doubled size the same values give crisper edges
         val blurRadius = if (tone == CloudTone.LIGHT) 2 else 1
         boxBlurArgb(pixels, safeW, safeH, radius = blurRadius)
         return Bitmap.createBitmap(pixels, safeW, safeH, Bitmap.Config.ARGB_8888)
@@ -152,8 +154,9 @@ object CloudBitmapBaker {
         // Ridged billow noise creates natural cauliflower cumulus turrets and crisp internal folds
         val macroFbm = fbm2d(wu * 7.5f + 2.1f, wv * 5.2f + 4.3f, seed + 37, octaves = 4)
         val billowRidge = 1f - abs(macroFbm * 2f - 1f)
-        val fineDetail = fbm2d(wu * 18.0f + 7.4f, wv * 13.0f + 1.9f, seed + 61, octaves = 3)
-        val wispyStreaks = fbm2d(wu * 30.0f + 3.1f, wv * 18.0f + 8.7f, seed + 97, octaves = 2)
+        // One octave more than the texture size alone would need: real detail, not upscaled blur
+        val fineDetail = fbm2d(wu * 18.0f + 7.4f, wv * 13.0f + 1.9f, seed + 61, octaves = 4)
+        val wispyStreaks = fbm2d(wu * 30.0f + 3.1f, wv * 18.0f + 8.7f, seed + 97, octaves = 3)
 
         return baseField * (0.54f + 0.26f * billowRidge + 0.16f * fineDetail + 0.08f * wispyStreaks)
     }
@@ -161,8 +164,8 @@ object CloudBitmapBaker {
     fun bakeFogBitmap(
         isDaylight: Boolean,
         seed: Int = 211,
-        width: Int = 480,
-        height: Int = 160
+        width: Int = 720,
+        height: Int = 240
     ): Bitmap {
         val safeW = width.coerceAtLeast(32)
         val safeH = height.coerceAtLeast(32)
@@ -205,7 +208,7 @@ object CloudBitmapBaker {
             }
         }
 
-        boxBlurArgb(pixels, safeW, safeH, radius = 5)
+        boxBlurArgb(pixels, safeW, safeH, radius = 7)
         return Bitmap.createBitmap(pixels, safeW, safeH, Bitmap.Config.ARGB_8888)
     }
 

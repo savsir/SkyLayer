@@ -56,10 +56,15 @@ internal object RenderPolicy {
         }
     }
 
-    fun particleScale(lowPower: Boolean, thermalLevel: Int): Float = when {
+    /**
+     * @param offline frames are baked once into a video clip whose playback cost does not depend
+     * on the scene, so a cool device may draw the full particle budget there.
+     */
+    fun particleScale(lowPower: Boolean, thermalLevel: Int, offline: Boolean = false): Float = when {
         thermalLevel >= THERMAL_REDUCED -> 0.60f
         lowPower -> 0.65f
         thermalLevel >= THERMAL_LIGHT -> 0.70f
+        offline -> 1.0f
         else -> 0.80f
     }
 
