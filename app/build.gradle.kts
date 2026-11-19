@@ -134,6 +134,9 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.palette)
 
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+
     implementation(libs.play.services.location)
     implementation(libs.mlkit.subject.segmentation)
 

@@ -18,6 +18,7 @@ import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherProviderType
+import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,8 +29,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class StudioSheet {
     EFFECTS,
@@ -199,6 +202,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
+        }
+    }
+
+    /**
+     * Binds SkyLayer to the lock screen through Shizuku (see [ShizukuLockWallpaper]). The caller is
+     * responsible for Shizuku install/permission; this only runs when it is already granted.
+     */
+    fun applyLockScreenViaShizuku(target: ShizukuLockWallpaper.Target) {
+        viewModelScope.launch {
+            transientState.update { it.copy(transientMessageRes = R.string.studio_lock_shizuku_applying) }
+            val result = withContext(Dispatchers.IO) { ShizukuLockWallpaper.apply(app, target) }
+            if (result is ShizukuLockWallpaper.Result.Success) {
+                container.preferences.setLockShizukuTarget(target.name)
+            }
+            val msg = when (result) {
+                ShizukuLockWallpaper.Result.Success -> R.string.studio_lock_shizuku_done
+                ShizukuLockWallpaper.Result.ShizukuUnavailable -> R.string.studio_lock_shizuku_unavailable
+                ShizukuLockWallpaper.Result.PermissionDenied -> R.string.studio_lock_shizuku_denied
+                is ShizukuLockWallpaper.Result.Failed -> R.string.studio_lock_shizuku_error
+            }
+            transientState.update { it.copy(transientMessageRes = msg) }
         }
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
@@ -91,6 +92,7 @@ fun StudioScreen(
     onApplyWallpaper: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onRequestBackgroundLocationPermission: () -> Unit,
+    onApplyLockScreen: () -> Unit,
     viewModel: StudioViewModel
 ) {
     val context = LocalContext.current
@@ -296,6 +298,16 @@ fun StudioScreen(
                     expanded = splitMenuExpanded,
                     onDismissRequest = { splitMenuExpanded = false }
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.studio_lock_shizuku_apply)) },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Rounded.ScreenLockPortrait, contentDescription = null)
+                        },
+                        onClick = {
+                            splitMenuExpanded = false
+                            onApplyLockScreen()
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text(text = stringResource(R.string.studio_refresh_weather)) },
                         leadingIcon = {

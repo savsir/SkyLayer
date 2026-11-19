@@ -138,4 +138,11 @@
     <string name="sheet_help_weather_desc">SkyLayer bulunduğunuz konumdaki hava durumunu ve gün doğumu/gün batımı saatlerini takip ederek duvar kağıdınıza güneş ışığı, ay ve yıldızlar, bulut, yağmur, fırtına parıltısı, kar veya sis efektlerini uygular. Üstteki hava durumu kartından GPS veya sabit şehir seçebilir, Ayarlar\'dan efekt süresini ve anasayfaya dönüşte tekrar oynatmayı düzenleyebilirsiniz.</string>
     <string name="sheet_help_depth_title">Özne Derinlik Ayrımı</string>
     <string name="sheet_help_depth_desc">Fotoğrafınızda belirgin bir ön plan öznesi (kişi, evcil hayvan veya nesne) varsa otomatik olarak algılanır. Alt çubuktaki Derinlik penceresinden bu özelliği açıp kapatabilirsiniz; açıkken gökyüzü ışığı, bulutlar ve uzak yağmur öznenin arkasında kalırken yakın yağmur ve kar taneleri önünden geçer.</string>
+    <string name="studio_lock_shizuku_apply">Kilit ekranına uygula (Shizuku)</string>
+    <string name="studio_lock_shizuku_applying">SkyLayer kilit ekranına bağlanıyor…</string>
+    <string name="studio_lock_shizuku_done">SkyLayer artık kilit ekranı duvar kağıdın.</string>
+    <string name="studio_lock_shizuku_setup">Shizuku\'yu kurup başlat, sonra tekrar dene. Honor\'da kilit ekranına canlı duvar kağıdı koymanın tek yolu bu.</string>
+    <string name="studio_lock_shizuku_denied">Kilit ekranını ayarlamak için Shizuku izni gerekiyor.</string>
+    <string name="studio_lock_shizuku_unavailable">Shizuku çalışmıyor. Başlatıp tekrar dene.</string>
+    <string name="studio_lock_shizuku_error">Bu cihazda kilit ekranı duvar kağıdı ayarlanamadı.</string>
 </resources>

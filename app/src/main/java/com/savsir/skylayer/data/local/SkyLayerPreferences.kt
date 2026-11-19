@@ -74,6 +74,7 @@ class SkyLayerPreferences(private val context: Context) {
         val REPLAY_ON_HOME_RETURN = booleanPreferencesKey("replay_on_home_return")
         val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
         val LAST_KNOWN_UPDATE_TIME = longPreferencesKey("last_known_update_time")
+        val LOCK_SHIZUKU_TARGET = stringPreferencesKey("lock_shizuku_target")
     }
 
     val snapshotFlow: Flow<SkyLayerSnapshot> = context.skyLayerDataStore.data.map { prefs ->
@@ -265,6 +266,21 @@ class SkyLayerPreferences(private val context: Context) {
     suspend fun markLiveWallpaperActive() {
         context.skyLayerDataStore.edit { prefs ->
             prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] = true
+        }
+    }
+
+    /**
+     * The Shizuku lock-screen target the user last applied (enum name of
+     * [com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper.Target]), or null when the
+     * feature is off. Read on boot to re-bind the lock wallpaper.
+     */
+    suspend fun getLockShizukuTarget(): String? =
+        context.skyLayerDataStore.data.first()[Keys.LOCK_SHIZUKU_TARGET]
+
+    suspend fun setLockShizukuTarget(target: String?) {
+        context.skyLayerDataStore.edit { prefs ->
+            if (target == null) prefs.remove(Keys.LOCK_SHIZUKU_TARGET)
+            else prefs[Keys.LOCK_SHIZUKU_TARGET] = target
         }
     }
 
