@@ -18,19 +18,25 @@ internal object RenderPolicy {
     private const val REDUCED_INTERVAL_FACTOR = 1.5f
     private const val PAUSED_INTERVAL_MS = 500L
     private const val SMOOTH_PRECIPITATION_INTERVAL_MS = 16L
+    private const val FADE_INTERVAL_MS = 16L
 
     /**
      * @param smoothPrecipitation allows 60 fps for fast-moving rain/snow. Only honoured while the
      * device is cool and Battery Saver is off; meant for the short, time-limited wallpaper cycles,
      * not for the continuously running Studio preview.
+     * @param fading the effect is fading in or out. These ramps last under a second and step
+     * visibly (a flicker on the large, screened sun glow) at the 12-20 fps of the calm effects, so
+     * a cool device draws them at 60 fps.
      */
     fun frameIntervalMs(
         effect: WeatherEffectType,
         lowPower: Boolean,
         thermalLevel: Int,
-        smoothPrecipitation: Boolean = false
+        smoothPrecipitation: Boolean = false,
+        fading: Boolean = false
     ): Long {
         if (thermalLevel >= THERMAL_PAUSED) return PAUSED_INTERVAL_MS
+        if (fading && !lowPower && thermalLevel == THERMAL_NORMAL) return FADE_INTERVAL_MS
         val base = when (effect) {
             WeatherEffectType.DRIZZLE,
             WeatherEffectType.RAIN,

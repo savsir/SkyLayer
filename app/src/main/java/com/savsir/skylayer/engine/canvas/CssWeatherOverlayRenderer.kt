@@ -153,6 +153,11 @@ class CssWeatherOverlayRenderer(
     private var sunRayBitmap: Bitmap? = null
     /** Indexed by [FlareGhostSpec.style]. */
     private val flareGhostBitmaps = arrayOfNulls<Bitmap>(FLARE_GHOST_STYLES)
+    /** Textures already handed to the GPU ahead of their first draw (render thread only). */
+    private val preparedBitmaps = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Bitmap, Boolean>())
+    /** The effect is fading in or out; frames are paced faster so the ramp does not step. */
+    @Volatile
+    private var effectFading: Boolean = false
 
     // Reusable drawing primitives
     private val fastBlitPaint = Paint()
@@ -274,7 +279,13 @@ class CssWeatherOverlayRenderer(
     fun recommendedFrameIntervalMs(lowPower: Boolean): Long {
         val snapshot = snapshotRef.get()
         val effect = if (usePreviewOverride) snapshot.studioPreviewEffectType else snapshot.activeEffectType
-        return RenderPolicy.frameIntervalMs(effect, lowPower || lowPowerHint, thermalLevel, smoothPrecipitation)
+        return RenderPolicy.frameIntervalMs(
+            effect,
+            lowPower || lowPowerHint,
+            thermalLevel,
+            smoothPrecipitation,
+            fading = effectFading
+        )
     }
 
     /**
@@ -374,7 +385,22 @@ class CssWeatherOverlayRenderer(
         // 1. Base Wallpaper (untouched by day, lightly dimmed at night)
         drawBaseWallpaper(canvas, safeW, safeH, isDaylight)
 
+        effectFading = autoFadeEnabled && isEffectActive && effectAlpha < 0.999f
+
         if (!isEffectActive) {
+            if (isPendingFadeIn) {
+                // Upload the large sun/cloud textures while the effect is still invisible; done on
+                // its first visible frame, the upload stalls the start of the fade-in.
+                prepareEffectTextures(
+                    profile = resolveProfile(
+                        effectType = effectType,
+                        isDaylight = isDaylight,
+                        intensity = cfg.intensity,
+                        windSpeedKmh = snapshot.weather.windSpeedKmh.toFloat()
+                    ),
+                    isDaylight = isDaylight
+                )
+            }
             return isPendingFadeIn
         }
 
@@ -1286,6 +1312,38 @@ class CssWeatherOverlayRenderer(
         vpCacheOffY = Float.NaN
     }
 
+    private fun prepareEffectTextures(profile: EffectRenderProfile, isDaylight: Boolean) {
+        if (profile.showSun) {
+            prepareTexture(sunRayBitmap)
+            if (profile.includeLensHalos) flareGhostBitmaps.forEach(::prepareTexture)
+        }
+        if (profile.showMoonAndStars) {
+            prepareTexture(moonDiscBitmap)
+            starBitmaps.forEach(::prepareTexture)
+        }
+        for (layer in profile.cloudLayers) {
+            prepareTexture(getOrRequestCloudBitmap(layer.tone, isDaylight))
+        }
+        for (i in 0 until profile.fogBandCount.coerceAtMost(4)) {
+            prepareTexture(getOrRequestFogBitmap(i % 2, isDaylight))
+        }
+        if (profile.rainCount > 0) {
+            prepareTexture(if (isDaylight) rainNeedleDayBitmap else rainNeedleNightBitmap)
+            prepareTexture(if (isDaylight) rainSplashDayBitmap else rainSplashNightBitmap)
+        }
+        if (profile.snowCount > 0) {
+            prepareTexture(if (isDaylight) snowFlakeDayBitmap else snowFlakeNightBitmap)
+            prepareTexture(if (isDaylight) snowBokehDayBitmap else snowBokehNightBitmap)
+        }
+    }
+
+    /** Starts the asynchronous GPU upload of [bmp] once; a no-op for software canvases. */
+    private fun prepareTexture(bmp: Bitmap?) {
+        if (bmp == null || bmp.isRecycled) return
+        if (preparedBitmaps.size > MAX_PREPARED_TEXTURES) preparedBitmaps.clear()
+        if (preparedBitmaps.add(bmp)) bmp.prepareToDraw()
+    }
+
     private fun getOrRequestCloudBitmap(tone: CloudTone, isDaylight: Boolean): Bitmap? {
         val idx = tone.ordinal * 2 + if (isDaylight) 1 else 0
         cloudBitmapRefs[idx]?.let { if (!it.isRecycled) return it }
@@ -1847,6 +1905,7 @@ class CssWeatherOverlayRenderer(
     fun release(recycleBitmaps: Boolean = false) {
         cloudBitmapRefs.fill(null)
         fogBitmapRefs.fill(null)
+        preparedBitmaps.clear()
         invalidateViewportCache(recycle = recycleBitmaps)
 
         fun Bitmap?.drop() {
@@ -1899,6 +1958,7 @@ class CssWeatherOverlayRenderer(
         const val FADE_IN_SECONDS = 0.35f
         const val FADE_OUT_SECONDS = 0.80f
         private const val NIGHT_AMBIENCE_END = 0.85f
+        private const val MAX_PREPARED_TEXTURES = 48
         private const val LIGHTNING_CYCLE_SECONDS = 5.4f
 
         internal const val MAX_SNOW_FLAKES = 150
