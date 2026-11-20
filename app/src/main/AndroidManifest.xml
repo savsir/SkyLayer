@@ -12,6 +12,13 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Re-bind the Shizuku lock-screen wallpaper after a reboot (LockWallpaperBootReceiver) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Clear SkyLayer from the lock screen when the Shizuku lock-screen feature is turned off -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
+    <!-- Detect and open the Shizuku app (ShizukuLockWallpaper) -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
 
     <application
         android:name=".SkyLayerApp"
@@ -53,10 +60,9 @@
         <receiver
             android:name=".engine.lockscreen.LockWallpaperBootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 

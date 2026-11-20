@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -308,6 +309,18 @@ fun StudioScreen(
                             onApplyLockScreen()
                         }
                     )
+                    if (transient.isLockShizukuEnabled) {
+                        DropdownMenuItem(
+                            text = { Text(text = stringResource(R.string.studio_lock_shizuku_remove)) },
+                            leadingIcon = {
+                                Icon(imageVector = Icons.Rounded.LockOpen, contentDescription = null)
+                            },
+                            onClick = {
+                                splitMenuExpanded = false
+                                viewModel.removeLockScreenViaShizuku()
+                            }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(text = stringResource(R.string.studio_refresh_weather)) },
                         leadingIcon = {

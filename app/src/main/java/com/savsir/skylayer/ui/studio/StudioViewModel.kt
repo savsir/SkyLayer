@@ -53,7 +53,8 @@ data class StudioTransientState(
     val cityResults: List<CitySearchResult> = emptyList(),
     val isSearchingCities: Boolean = false,
     val hasSearchedCities: Boolean = false,
-    val citySearchFailed: Boolean = false
+    val citySearchFailed: Boolean = false,
+    val isLockShizukuEnabled: Boolean = false
 )
 
 data class StudioUiState(
@@ -209,12 +210,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * Binds SkyLayer to the lock screen through Shizuku (see [ShizukuLockWallpaper]). The caller is
      * responsible for Shizuku install/permission; this only runs when it is already granted.
      */
-    fun applyLockScreenViaShizuku(target: ShizukuLockWallpaper.Target) {
+    fun applyLockScreenViaShizuku() {
         viewModelScope.launch {
             transientState.update { it.copy(transientMessageRes = R.string.studio_lock_shizuku_applying) }
-            val result = withContext(Dispatchers.IO) { ShizukuLockWallpaper.apply(app, target) }
+            val result = withContext(Dispatchers.IO) { ShizukuLockWallpaper.apply(app) }
             if (result is ShizukuLockWallpaper.Result.Success) {
-                container.preferences.setLockShizukuTarget(target.name)
+                ShizukuLockWallpaper.markApplied(app, container.preferences)
             }
             val msg = when (result) {
                 ShizukuLockWallpaper.Result.Success -> R.string.studio_lock_shizuku_done
@@ -222,7 +223,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ShizukuLockWallpaper.Result.PermissionDenied -> R.string.studio_lock_shizuku_denied
                 is ShizukuLockWallpaper.Result.Failed -> R.string.studio_lock_shizuku_error
             }
-            transientState.update { it.copy(transientMessageRes = msg) }
+            transientState.update {
+                it.copy(
+                    transientMessageRes = msg,
+                    isLockShizukuEnabled = it.isLockShizukuEnabled ||
+                        result is ShizukuLockWallpaper.Result.Success
+                )
+            }
+        }
+    }
+
+    /** Turns the Shizuku lock-screen wallpaper off and lets the lock screen follow the home screen. */
+    fun removeLockScreenViaShizuku() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ShizukuLockWallpaper.remove(app, container.preferences) }
+            transientState.update {
+                it.copy(isLockShizukuEnabled = false, transientMessageRes = R.string.studio_lock_shizuku_removed)
+            }
+        }
+    }
+
+    /**
+     * Called on every resume: re-binds the lock wallpaper after a reboot, or switches the feature
+     * off when the user replaced it (see [ShizukuLockWallpaper.reassertIfNeeded]).
+     */
+    fun reassertLockScreen() {
+        viewModelScope.launch {
+            val enabled = withContext(Dispatchers.IO) {
+                ShizukuLockWallpaper.reassertIfNeeded(app, container.preferences)
+            }
+            transientState.update { it.copy(isLockShizukuEnabled = enabled) }
         }
     }
 

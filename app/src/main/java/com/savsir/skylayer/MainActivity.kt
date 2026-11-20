@@ -24,9 +24,7 @@ import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
 import com.savsir.skylayer.ui.studio.StudioScreen
 import com.savsir.skylayer.ui.studio.StudioViewModel
 import com.savsir.skylayer.ui.theme.SkyLayerTheme
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
@@ -93,7 +91,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         viewModel.refreshPermissionState()
         checkAndRestoreWallpaperAfterReinstall()
-        reassertLockScreenIfEnabled()
+        viewModel.reassertLockScreen()
     }
 
     override fun onDestroy() {
@@ -105,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode != ShizukuLockWallpaper.PERMISSION_REQUEST_CODE) return@OnRequestPermissionResultListener
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                viewModel.applyLockScreenViaShizuku(ShizukuLockWallpaper.Target.LOCK)
+                viewModel.applyLockScreenViaShizuku()
             } else {
                 Toast.makeText(this, getString(R.string.studio_lock_shizuku_denied), Toast.LENGTH_LONG).show()
             }
@@ -117,23 +115,24 @@ class MainActivity : AppCompatActivity() {
      */
     private fun requestLockScreenViaShizuku() {
         when {
-            !ShizukuLockWallpaper.isShizukuRunning() ->
-                Toast.makeText(this, getString(R.string.studio_lock_shizuku_setup), Toast.LENGTH_LONG).show()
+            !ShizukuLockWallpaper.isShizukuRunning() -> {
+                val launch = ShizukuLockWallpaper.shizukuLaunchIntent(this)
+                if (ShizukuLockWallpaper.isShizukuInstalled(this) && launch != null) {
+                    // Installed but its service is not started: open Shizuku so the user can start it
+                    Toast.makeText(this, getString(R.string.studio_lock_shizuku_start), Toast.LENGTH_LONG).show()
+                    runCatching { startActivity(launch) }
+                } else {
+                    Toast.makeText(this, getString(R.string.studio_lock_shizuku_setup), Toast.LENGTH_LONG).show()
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuLockWallpaper.SHIZUKU_DOWNLOAD_URL)))
+                    }
+                }
+            }
+            ShizukuLockWallpaper.isShizukuOutdated() ->
+                Toast.makeText(this, getString(R.string.studio_lock_shizuku_outdated), Toast.LENGTH_LONG).show()
             ShizukuLockWallpaper.isPermissionGranted() ->
-                viewModel.applyLockScreenViaShizuku(ShizukuLockWallpaper.Target.LOCK)
+                viewModel.applyLockScreenViaShizuku()
             else -> ShizukuLockWallpaper.requestPermission()
-        }
-    }
-
-    /** After a reboot/app open, silently re-bind the lock wallpaper if the user enabled it. */
-    private fun reassertLockScreenIfEnabled() {
-        if (!ShizukuLockWallpaper.isPermissionGranted()) return
-        lifecycleScope.launch {
-            val targetName = (application as SkyLayerApp).container.preferences.getLockShizukuTarget()
-                ?: return@launch
-            val target = runCatching { ShizukuLockWallpaper.Target.valueOf(targetName) }.getOrNull()
-                ?: return@launch
-            withContext(Dispatchers.IO) { ShizukuLockWallpaper.apply(this@MainActivity, target) }
         }
     }
 

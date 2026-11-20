@@ -141,8 +141,12 @@
     <string name="studio_lock_shizuku_apply">Kilit ekranına uygula (Shizuku)</string>
     <string name="studio_lock_shizuku_applying">SkyLayer kilit ekranına bağlanıyor…</string>
     <string name="studio_lock_shizuku_done">SkyLayer artık kilit ekranı duvar kağıdın.</string>
-    <string name="studio_lock_shizuku_setup">Shizuku\'yu kurup başlat, sonra tekrar dene. Honor\'da kilit ekranına canlı duvar kağıdı koymanın tek yolu bu.</string>
+    <string name="studio_lock_shizuku_setup">Shizuku kurulu değil. İndirme sayfası açılıyor; kurup başlattıktan sonra tekrar dene. Honor\'da kilit ekranına canlı duvar kağıdı koymanın tek yolu bu.</string>
     <string name="studio_lock_shizuku_denied">Kilit ekranını ayarlamak için Shizuku izni gerekiyor.</string>
     <string name="studio_lock_shizuku_unavailable">Shizuku çalışmıyor. Başlatıp tekrar dene.</string>
+    <string name="studio_lock_shizuku_start">Shizuku çalışmıyor. Shizuku açılıyor; başlatıp tekrar dene.</string>
     <string name="studio_lock_shizuku_error">Bu cihazda kilit ekranı duvar kağıdı ayarlanamadı.</string>
+    <string name="studio_lock_shizuku_outdated">Shizuku sürümün çok eski. Shizuku\'yu güncelleyip tekrar dene.</string>
+    <string name="studio_lock_shizuku_remove">Kilit ekranından kaldır</string>
+    <string name="studio_lock_shizuku_removed">SkyLayer kilit ekranından kaldırıldı.</string>
 </resources>

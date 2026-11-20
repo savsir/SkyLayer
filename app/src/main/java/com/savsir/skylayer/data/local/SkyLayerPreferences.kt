@@ -74,7 +74,9 @@ class SkyLayerPreferences(private val context: Context) {
         val REPLAY_ON_HOME_RETURN = booleanPreferencesKey("replay_on_home_return")
         val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
         val LAST_KNOWN_UPDATE_TIME = longPreferencesKey("last_known_update_time")
+        // Kept as a string key from the first version (stored "LOCK"); present = feature on
         val LOCK_SHIZUKU_TARGET = stringPreferencesKey("lock_shizuku_target")
+        val LOCK_SHIZUKU_BOOT_COUNT = intPreferencesKey("lock_shizuku_boot_count")
     }
 
     val snapshotFlow: Flow<SkyLayerSnapshot> = context.skyLayerDataStore.data.map { prefs ->
@@ -269,18 +271,25 @@ class SkyLayerPreferences(private val context: Context) {
         }
     }
 
-    /**
-     * The Shizuku lock-screen target the user last applied (enum name of
-     * [com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper.Target]), or null when the
-     * feature is off. Read on boot to re-bind the lock wallpaper.
-     */
-    suspend fun getLockShizukuTarget(): String? =
-        context.skyLayerDataStore.data.first()[Keys.LOCK_SHIZUKU_TARGET]
+    /** Whether the user turned on the Shizuku lock-screen wallpaper (ShizukuLockWallpaper). */
+    suspend fun isLockShizukuEnabled(): Boolean =
+        context.skyLayerDataStore.data.first()[Keys.LOCK_SHIZUKU_TARGET] != null
 
-    suspend fun setLockShizukuTarget(target: String?) {
+    suspend fun setLockShizukuEnabled(enabled: Boolean) {
         context.skyLayerDataStore.edit { prefs ->
-            if (target == null) prefs.remove(Keys.LOCK_SHIZUKU_TARGET)
-            else prefs[Keys.LOCK_SHIZUKU_TARGET] = target
+            if (enabled) prefs[Keys.LOCK_SHIZUKU_TARGET] = "LOCK"
+            else prefs.remove(Keys.LOCK_SHIZUKU_TARGET)
+        }
+    }
+
+    /** Settings.Global.BOOT_COUNT at the last successful lock-screen bind, or null. */
+    suspend fun getLockShizukuBootCount(): Int? =
+        context.skyLayerDataStore.data.first()[Keys.LOCK_SHIZUKU_BOOT_COUNT]
+
+    suspend fun setLockShizukuBootCount(bootCount: Int?) {
+        context.skyLayerDataStore.edit { prefs ->
+            if (bootCount == null) prefs.remove(Keys.LOCK_SHIZUKU_BOOT_COUNT)
+            else prefs[Keys.LOCK_SHIZUKU_BOOT_COUNT] = bootCount
         }
     }
 

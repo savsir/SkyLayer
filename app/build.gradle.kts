@@ -136,6 +136,7 @@ dependencies {
 
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    implementation(libs.hiddenapibypass)
 
     implementation(libs.play.services.location)
     implementation(libs.mlkit.subject.segmentation)

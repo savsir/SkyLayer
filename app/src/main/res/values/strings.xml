@@ -141,8 +141,12 @@
     <string name="studio_lock_shizuku_apply">Apply to lock screen (Shizuku)</string>
     <string name="studio_lock_shizuku_applying">Binding SkyLayer to the lock screen…</string>
     <string name="studio_lock_shizuku_done">SkyLayer is now your lock screen wallpaper.</string>
-    <string name="studio_lock_shizuku_setup">Install Shizuku and start it, then try again. On Honor this is the only way to put a live wallpaper on the lock screen.</string>
+    <string name="studio_lock_shizuku_setup">Shizuku is not installed. Opening its download page; install and start it, then try again. On Honor this is the only way to put a live wallpaper on the lock screen.</string>
     <string name="studio_lock_shizuku_denied">Shizuku permission is needed to set the lock screen wallpaper.</string>
     <string name="studio_lock_shizuku_unavailable">Shizuku is not running. Start it and try again.</string>
+    <string name="studio_lock_shizuku_start">Shizuku is not running. Opening Shizuku; start it and try again.</string>
     <string name="studio_lock_shizuku_error">Could not set the lock screen wallpaper on this device.</string>
+    <string name="studio_lock_shizuku_outdated">Your Shizuku version is too old. Update Shizuku and try again.</string>
+    <string name="studio_lock_shizuku_remove">Remove from lock screen</string>
+    <string name="studio_lock_shizuku_removed">SkyLayer was removed from the lock screen.</string>
 </resources>
