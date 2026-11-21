@@ -2,6 +2,7 @@ package com.savsir.skylayer.domain.model
 
 import androidx.annotation.StringRes
 import com.savsir.skylayer.R
+import kotlinx.serialization.Serializable
 
 enum class WeatherEffectType(@param:StringRes val labelRes: Int) {
     CLEAR_DAY(R.string.weather_clear_day),
@@ -67,6 +68,7 @@ enum class EffectDuration(val seconds: Int) {
     }
 }
 
+@Serializable
 data class WeatherState(
     val effectType: WeatherEffectType = WeatherEffectType.CLEAR_DAY,
     val temperatureCelsius: Double = 21.0,
@@ -131,6 +133,7 @@ data class CitySearchResult(
     val longitude: Double
 )
 
+@Serializable
 data class WallpaperConfig(
     val wallpaperPath: String? = null,
     val maskPath: String? = null,
@@ -148,6 +151,7 @@ data class WallpaperConfig(
     val wallpaperOffsetY: Float = 0f
 )
 
+@Serializable
 data class UserSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val providerType: WeatherProviderType = WeatherProviderType.OPEN_METEO,
@@ -162,6 +166,7 @@ data class UserSettings(
     val replayOnHomeReturn: Boolean = false
 )
 
+@Serializable
 data class SkyLayerSnapshot(
     val config: WallpaperConfig = WallpaperConfig(),
     val weather: WeatherState = WeatherState(),

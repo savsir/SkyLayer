@@ -1,11 +1,15 @@
 package com.savsir.skylayer.data.local
 
 import android.content.Context
+import android.util.Log
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -25,12 +29,46 @@ import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.skyLayerDataStore: DataStore<Preferences> by preferencesDataStore(name = "skylayer_prefs")
+/*
+ * A damaged file (e.g. power loss during a write) would otherwise throw on every read. The engine
+ * and the app both read this at start-up, so that would be a crash loop only clearing the app's data
+ * ends; starting over with defaults keeps everything running.
+ */
+private val Context.skyLayerDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "skylayer_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { error ->
+        Log.w(TAG, "preferences file was corrupt; starting from defaults", error)
+        emptyPreferences()
+    }
+)
+
+private const val TAG = "SkyLayerPrefs"
 
 class SkyLayerPreferences(private val context: Context) {
+
+    /**
+     * Read errors (I/O) fall back to defaults instead of reaching collectors, whose coroutines
+     * have no exception handler and would take the whole process down.
+     */
+    private val safeData: Flow<Preferences> = context.skyLayerDataStore.data.catch { error ->
+        if (error !is IOException) throw error
+        Log.w(TAG, "could not read preferences; using defaults", error)
+        emit(emptyPreferences())
+    }
+
+    /** A failed write (disk full, I/O error) is logged and dropped rather than crashing the caller. */
+    private suspend fun safeEdit(transform: suspend (MutablePreferences) -> Unit) {
+        try {
+            context.skyLayerDataStore.edit(transform)
+        } catch (error: IOException) {
+            Log.w(TAG, "could not save preferences", error)
+        }
+    }
 
     private object Keys {
         val WALLPAPER_PATH = stringPreferencesKey("wallpaper_path")
@@ -79,7 +117,7 @@ class SkyLayerPreferences(private val context: Context) {
         val LOCK_SHIZUKU_BOOT_COUNT = intPreferencesKey("lock_shizuku_boot_count")
     }
 
-    val snapshotFlow: Flow<SkyLayerSnapshot> = context.skyLayerDataStore.data.map { prefs ->
+    val snapshotFlow: Flow<SkyLayerSnapshot> = safeData.map { prefs ->
         SkyLayerSnapshot(
             config = WallpaperConfig(
                 wallpaperPath = prefs[Keys.WALLPAPER_PATH],
@@ -135,7 +173,7 @@ class SkyLayerPreferences(private val context: Context) {
         hasSubjectMask: Boolean,
         seedColorInt: Int?
     ) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[Keys.WALLPAPER_PATH] = wallpaperPath
             if (maskPath != null) {
                 prefs[Keys.MASK_PATH] = maskPath
@@ -156,7 +194,7 @@ class SkyLayerPreferences(private val context: Context) {
     }
 
     suspend fun updateConfig(transform: (WallpaperConfig) -> WallpaperConfig) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = WallpaperConfig(
                 wallpaperPath = prefs[Keys.WALLPAPER_PATH],
                 maskPath = prefs[Keys.MASK_PATH],
@@ -187,7 +225,7 @@ class SkyLayerPreferences(private val context: Context) {
     }
 
     suspend fun saveWeatherState(weather: WeatherState) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[Keys.WEATHER_EFFECT] = weather.effectType.name
             prefs[Keys.WEATHER_TEMP_C] = weather.temperatureCelsius
             prefs[Keys.WEATHER_WIND_KMH] = weather.windSpeedKmh
@@ -212,7 +250,7 @@ class SkyLayerPreferences(private val context: Context) {
     }
 
     suspend fun updateSettings(transform: (UserSettings) -> UserSettings) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = UserSettings(
                 language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
                 providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
@@ -252,31 +290,31 @@ class SkyLayerPreferences(private val context: Context) {
     }
 
     suspend fun getWallpaperRestoreState(): Pair<Boolean, Long> {
-        val prefs = context.skyLayerDataStore.data.first()
+        val prefs = safeData.first()
         val wasActive = prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] ?: false
         val lastUpdateTime = prefs[Keys.LAST_KNOWN_UPDATE_TIME] ?: 0L
         return wasActive to lastUpdateTime
     }
 
     suspend fun saveWallpaperRestoreState(wasActive: Boolean, lastUpdateTime: Long) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] = wasActive
             prefs[Keys.LAST_KNOWN_UPDATE_TIME] = lastUpdateTime
         }
     }
 
     suspend fun markLiveWallpaperActive() {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[Keys.WAS_LIVE_WALLPAPER_ACTIVE] = true
         }
     }
 
     /** Whether the user turned on the Shizuku lock-screen wallpaper (ShizukuLockWallpaper). */
     suspend fun isLockShizukuEnabled(): Boolean =
-        context.skyLayerDataStore.data.first()[Keys.LOCK_SHIZUKU_TARGET] != null
+        safeData.first()[Keys.LOCK_SHIZUKU_TARGET] != null
 
     suspend fun setLockShizukuEnabled(enabled: Boolean) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             if (enabled) prefs[Keys.LOCK_SHIZUKU_TARGET] = "LOCK"
             else prefs.remove(Keys.LOCK_SHIZUKU_TARGET)
         }
@@ -284,10 +322,10 @@ class SkyLayerPreferences(private val context: Context) {
 
     /** Settings.Global.BOOT_COUNT at the last successful lock-screen bind, or null. */
     suspend fun getLockShizukuBootCount(): Int? =
-        context.skyLayerDataStore.data.first()[Keys.LOCK_SHIZUKU_BOOT_COUNT]
+        safeData.first()[Keys.LOCK_SHIZUKU_BOOT_COUNT]
 
     suspend fun setLockShizukuBootCount(bootCount: Int?) {
-        context.skyLayerDataStore.edit { prefs ->
+        safeEdit { prefs ->
             if (bootCount == null) prefs.remove(Keys.LOCK_SHIZUKU_BOOT_COUNT)
             else prefs[Keys.LOCK_SHIZUKU_BOOT_COUNT] = bootCount
         }

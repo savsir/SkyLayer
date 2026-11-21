@@ -1,6 +1,7 @@
 package com.savsir.skylayer
 
 import android.app.Application
+import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.savsir.skylayer.data.local.SkyLayerPreferences
@@ -32,7 +33,7 @@ class SkyLayerContainer(context: Application) {
     val subjectSegmenter = SubjectSegmenter()
     val locationTracker = LocationTracker(context)
     val thermalMonitor = ThermalMonitor(context)
-    internal val effectClipStore by lazy { EffectClipStore(context, wallpaperStorage) }
+    internal val effectClipStore by lazy { EffectClipStore(context) }
 
     private val jsonConfig = Json {
         ignoreUnknownKeys = true
@@ -68,6 +69,9 @@ class SkyLayerApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The :bake process (ClipBakeService) needs none of this. It must not open the
+        // preferences either: DataStore allows only one process per file.
+        if (isBakeProcess()) return
         container = SkyLayerContainer(this)
 
         appScope.launch {
@@ -76,6 +80,10 @@ class SkyLayerApp : Application() {
             WeatherSyncWorker.schedule(this@SkyLayerApp, snapshot.settings.syncInterval)
         }
     }
+
+    /** Baking only runs on API 29+, so earlier versions never start that process. */
+    private fun isBakeProcess(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && getProcessName().endsWith(":bake")
 
     companion object {
         fun applyAppLanguage(language: AppLanguage) {

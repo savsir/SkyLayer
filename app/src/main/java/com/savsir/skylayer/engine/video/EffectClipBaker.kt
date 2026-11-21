@@ -174,11 +174,11 @@ internal class EffectClipBaker(
     /**
      * Holds the next frame back until the encoder has caught up.
      *
-     * The hardware canvas draws on HWUI's RenderThread, which is shared by every window in the
-     * process (the wallpaper engines and MainActivity). When the encoder stops freeing input
-     * buffers, that thread blocks in dequeueBuffer, the main thread blocks behind it, and the
-     * system reports an ANR for the wallpaper. Waiting here instead keeps the stall on this thread;
-     * if the encoder makes no progress at all, the bake is abandoned and retried later.
+     * The hardware canvas draws on HWUI's RenderThread. When the encoder stops freeing input
+     * buffers, that thread blocks in dequeueBuffer with no way to give up. Bakes run in their own
+     * process ([ClipBakeService]) so this no longer freezes the wallpaper, but waiting here keeps
+     * the stall observable: if the encoder makes no progress at all, the bake is abandoned and
+     * retried later instead of hanging until the client's timeout.
      */
     private fun awaitEncoderRoom(codec: MediaCodec, muxer: MediaMuxer, state: DrainState, drawn: Int) {
         if (drawn - (state.lastSlot + 1) < MAX_FRAMES_IN_FLIGHT) return

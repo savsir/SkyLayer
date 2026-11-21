@@ -57,6 +57,13 @@
                 android:resource="@xml/wallpaper_skylayer" />
         </service>
 
+        <!-- Bakes weather clips in a separate process, so the hardware canvas it draws with
+             cannot stall the RenderThread of the wallpaper and the app (ClipBakeService) -->
+        <service
+            android:name=".engine.video.ClipBakeService"
+            android:exported="false"
+            android:process=":bake" />
+
         <receiver
             android:name=".engine.lockscreen.LockWallpaperBootReceiver"
             android:enabled="true"
