@@ -26,7 +26,7 @@ internal class EffectClipStore(
         Thread(runnable, "SkyLayerClipBaker").apply { isDaemon = true }
     }
     private val lock = Any()
-    private val inFlight = HashMap<String, MutableList<(File?) -> Unit>>()
+    private val inFlight = HashMap<String, MutableList<(File?, Boolean) -> Unit>>()
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -121,13 +121,17 @@ internal class EffectClipStore(
         return file
     }
 
-    /** Bakes the clip for [key] unless it exists. [onDone] runs on the baker thread; null = failed. */
+    /**
+     * Bakes the clip for [key] unless it exists. [onDone] runs on the baker thread with the clip,
+     * or null when the bake failed; `retryLater` is true when it failed only because the device
+     * was too busy (encoder stall), which says nothing about whether the video path works.
+     */
     fun request(
         key: String,
         snapshot: SkyLayerSnapshot,
         width: Int,
         height: Int,
-        onDone: (File?) -> Unit
+        onDone: (file: File?, retryLater: Boolean) -> Unit
     ) {
         synchronized(lock) {
             val waiting = inFlight[key]
@@ -138,6 +142,7 @@ internal class EffectClipStore(
             inFlight[key] = mutableListOf(onDone)
         }
         executor.execute {
+            var stalled = false
             val file = cached(key) ?: if (videoUnsupported) null else runCatching {
                 directory.mkdirs()
                 // Written synchronously so it survives a native crash inside the bake
@@ -154,11 +159,15 @@ internal class EffectClipStore(
                         "in ${result.bakeMs} ms, ${result.file.length() / 1024} KiB"
                 )
                 result.file
-            }.onFailure { Log.w(TAG, "clip bake failed", it) }.getOrNull()
+            }.onFailure {
+                stalled = it is EncoderStalledException
+                if (stalled) Log.i(TAG, "clip bake postponed: ${it.message}")
+                else Log.w(TAG, "clip bake failed", it)
+            }.getOrNull()
 
             if (file != null) trim(keep = file)
             val callbacks = synchronized(lock) { inFlight.remove(key) }.orEmpty()
-            callbacks.forEach { it(file) }
+            callbacks.forEach { it(file, stalled) }
         }
     }
 

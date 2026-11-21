@@ -6,6 +6,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
 import com.savsir.skylayer.data.local.WallpaperStorage
@@ -15,6 +16,13 @@ import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.roundToInt
+
+/**
+ * The encoder stopped taking frames, usually because the device is busy. Not a sign that the video
+ * path is broken on this device, so the bake is simply tried again later.
+ */
+internal class EncoderStalledException(framesInFlight: Int) :
+    IllegalStateException("Encoder stalled with $framesInFlight frames queued")
 
 /**
  * Renders one full weather effect cycle offline with the regular
@@ -76,6 +84,7 @@ internal class EffectClipBaker(
             val wallStartNs = System.nanoTime()
             var tailFramesLeft = TAIL_FRAMES
             while (drawn < MAX_FRAMES) {
+                awaitEncoderRoom(codec, muxer, drain, drawn)
                 fakeNowNs = CLOCK_BASE_NS + LEAD_IN_START_NS + drawn * FRAME_NS
                 val canvas = inputSurface.lockHardwareCanvas()
                 val keepAnimating = try {
@@ -162,11 +171,37 @@ internal class EffectClipBaker(
         return slot
     }
 
-    private fun drainEncoder(codec: MediaCodec, muxer: MediaMuxer, state: DrainState, endOfStream: Boolean) {
+    /**
+     * Holds the next frame back until the encoder has caught up.
+     *
+     * The hardware canvas draws on HWUI's RenderThread, which is shared by every window in the
+     * process (the wallpaper engines and MainActivity). When the encoder stops freeing input
+     * buffers, that thread blocks in dequeueBuffer, the main thread blocks behind it, and the
+     * system reports an ANR for the wallpaper. Waiting here instead keeps the stall on this thread;
+     * if the encoder makes no progress at all, the bake is abandoned and retried later.
+     */
+    private fun awaitEncoderRoom(codec: MediaCodec, muxer: MediaMuxer, state: DrainState, drawn: Int) {
+        if (drawn - (state.lastSlot + 1) < MAX_FRAMES_IN_FLIGHT) return
+        val deadline = SystemClock.elapsedRealtime() + ENCODER_STALL_TIMEOUT_MS
+        while (drawn - (state.lastSlot + 1) >= MAX_FRAMES_IN_FLIGHT) {
+            if (SystemClock.elapsedRealtime() > deadline) {
+                throw EncoderStalledException(drawn - (state.lastSlot + 1))
+            }
+            drainEncoder(codec, muxer, state, endOfStream = false, pollTimeoutUs = 10_000L)
+        }
+    }
+
+    private fun drainEncoder(
+        codec: MediaCodec,
+        muxer: MediaMuxer,
+        state: DrainState,
+        endOfStream: Boolean,
+        pollTimeoutUs: Long = 0L
+    ) {
         val info = MediaCodec.BufferInfo()
         var idlePolls = 0
         while (true) {
-            val index = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000L else 0L)
+            val index = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000L else pollTimeoutUs)
             when {
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream || ++idlePolls > 500) return
@@ -206,6 +241,11 @@ internal class EffectClipBaker(
                 setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
                 setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                 setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                // B-frames hold input frames back for reordering, which awaitEncoderRoom would
+                // mistake for a stall
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
             }
             val name = codecList.findEncoderForFormat(format) ?: continue
             val codec = runCatching { MediaCodec.createByCodecName(name) }.getOrNull() ?: continue
@@ -229,6 +269,14 @@ internal class EffectClipBaker(
         private const val MAX_FRAMES = FPS * 15
         /** A buffer timestamp later than the last post by more than this is from another clock. */
         private const val MAX_QUEUE_DELAY_NS = 500_000_000L
+        /**
+         * Drawn frames the encoder may hold before the next one waits. Kept below the input
+         * surface's buffer count, so drawing never has to wait for a free buffer on the shared
+         * RenderThread.
+         */
+        private const val MAX_FRAMES_IN_FLIGHT = 3
+        /** No encoded output for this long while frames are queued: give up on this bake. */
+        private const val ENCODER_STALL_TIMEOUT_MS = 2_000L
         /** 128 bits of the SHA-256 digest: collision-free in practice, short as a file name. */
         private const val CLIP_KEY_BYTES = 16
 

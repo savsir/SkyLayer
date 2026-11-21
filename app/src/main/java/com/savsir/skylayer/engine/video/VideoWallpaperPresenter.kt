@@ -76,6 +76,7 @@ internal class VideoWallpaperPresenter(
     private var player: MediaPlayer? = null
 
     private var bakeFailures = 0
+    private var bakeHoldUntilMs = 0L
     private var playerFailures = 0
     private var failed = false
     private var released = false
@@ -303,17 +304,26 @@ internal class VideoWallpaperPresenter(
         if (clip != null || requestedKey == key || surfaceOrNull() == null) return
         // Baking costs about one live cycle of rendering; do not add that to a warm device
         if (thermalLevel >= RenderPolicy.THERMAL_REDUCED) return
+        // A bake just stalled; prebakeRunnable is already scheduled for when the hold-off ends
+        if (SystemClock.elapsedRealtime() < bakeHoldUntilMs) return
         requestedKey = key
-        clipStore.request(key, snap, width, height) { file ->
-            handler.post { onClipResult(key, file) }
+        clipStore.request(key, snap, width, height) { file, retryLater ->
+            handler.post { onClipResult(key, file, retryLater) }
         }
     }
 
-    private fun onClipResult(key: String, file: File?) {
+    private fun onClipResult(key: String, file: File?, retryLater: Boolean) {
         if (requestedKey == key) requestedKey = null
         if (failed || released) return
         if (file == null) {
             waitingForClip = false
+            if (retryLater) {
+                // The device was busy: the still frame stays up and the bake is tried again later
+                bakeHoldUntilMs = SystemClock.elapsedRealtime() + STALL_RETRY_DELAY_MS
+                handler.removeCallbacks(prebakeRunnable)
+                handler.postDelayed(prebakeRunnable, STALL_RETRY_DELAY_MS)
+                return
+            }
             if (++bakeFailures >= MAX_BAKE_FAILURES) fail("clip could not be baked")
             return
         }
@@ -498,6 +508,8 @@ internal class VideoWallpaperPresenter(
         const val TAG = "SkyLayerVideo"
         const val RESTART_DEBOUNCE_MS = EffectCycleTracker.RESTART_DEBOUNCE_NS / 1_000_000L
         const val PREBAKE_DELAY_MS = 1_500L
+        /** After a bake was abandoned because the encoder stalled (device busy). */
+        const val STALL_RETRY_DELAY_MS = 60_000L
         const val LOW_POWER_FPS = 30f
         /** Typical time between asking the player to start and its first frame. */
         const val PLAYER_STARTUP_MS = 40L
