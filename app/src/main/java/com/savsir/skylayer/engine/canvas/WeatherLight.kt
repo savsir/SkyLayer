@@ -3,7 +3,8 @@ package com.savsir.skylayer.engine.canvas
 import com.savsir.skylayer.domain.model.WeatherEffectType
 
 /**
- * The light of the weather on the wallpaper, as 4×5 color matrices (the layout of
+ * The light of the weather on the wallpaper while its effect plays (it fades in and out with
+ * the effect, so the wallpaper looks as it is between cycles), as 4×5 color matrices (the layout of
  * [android.graphics.ColorMatrix]): overcast skies flatten and cool it, rain and storms darken it,
  * fog lowers its contrast, snow brightens it towards a cold white. Clear and partly cloudy skies
  * leave it untouched; the time of day is tinted separately on top.
@@ -82,6 +83,16 @@ internal object WeatherLight {
             m[row * 5 + 4] += veil[row] * a
         }
         return m
+    }
+
+    /**
+     * [matrix] applied at [strength] (0 = untouched, 1 = full): the identity blended towards it,
+     * which for a linear color matrix is the same as blending the two results.
+     */
+    fun scaled(matrix: FloatArray, strength: Float): FloatArray {
+        val s = strength.coerceIn(0f, 1f)
+        val id = identity()
+        return FloatArray(20) { i -> id[i] + (matrix[i] - id[i]) * s }
     }
 
     fun identity(): FloatArray = FloatArray(20).also {

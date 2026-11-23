@@ -217,13 +217,10 @@ internal class VideoWallpaperPresenter(
 
         // Daylight is part of the key: the still frame is dimmed at night
         val wantedStillKey = with(snap.config) {
+            // The plain frame is the wallpaper as it is: weather light, light phase, dust and frost
+            // all fade out with the effect. Day/night still picks the built-in backdrop.
             "$wallpaperVersion|$wallpaperScale|$wallpaperOffsetX|$wallpaperOffsetY|$width|$height|" +
-                "${snap.activeIsDaylight}|${snap.activeDaylightPhase}|" +
-                "${CssWeatherOverlayRenderer.lightTintColor(snap.activeDaylightPhase)}|" +
-                // Frost on the glass and dust haze stay on the plain frame between cycles
-                "${snap.activeEffectLevels.frost}|${snap.activeEffectLevels.dust}|" +
-                // The weather light (WeatherLight) depends on the effect type
-                "${snap.activeEffectType}"
+                "${snap.activeIsDaylight}"
         }
         if (wantedStillKey != stillKey || stillPixels == null) {
             val built = runCatching { buildStillFrame(snap) }

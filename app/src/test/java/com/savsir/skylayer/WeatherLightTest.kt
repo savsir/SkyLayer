@@ -43,6 +43,18 @@ class WeatherLightTest {
     }
 
     @Test
+    fun `the light fades in and out linearly with the effect`() {
+        val full = WeatherLight.matrixFor(WeatherEffectType.THUNDERSTORM)!!
+        assertArrayEquals(WeatherLight.identity(), WeatherLight.scaled(full, 0f), 1e-6f)
+        assertArrayEquals(full, WeatherLight.scaled(full, 1f), 1e-6f)
+        // Halfway is halfway between the plain and the fully lit colour
+        val plain = 160f
+        val lit = apply(full, plain, plain, plain)[0]
+        val half = apply(WeatherLight.scaled(full, 0.5f), plain, plain, plain)[0]
+        assertEquals((plain + lit) / 2f, half, 1e-3f)
+    }
+
+    @Test
     fun `the veil composes like SRC_ATOP`() {
         val base = WeatherLight.matrixFor(WeatherEffectType.RAIN)
         assertArrayEquals(base, WeatherLight.withVeil(base, 0x00102030), 1e-4f)

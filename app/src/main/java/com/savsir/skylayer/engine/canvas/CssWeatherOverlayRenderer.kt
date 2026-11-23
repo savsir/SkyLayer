@@ -168,8 +168,21 @@ class CssWeatherOverlayRenderer(
     private var frameWeatherLight: WeatherEffectType = WeatherEffectType.CLEAR_DAY
     private val weatherBlitPaint = Paint()
     private val weatherBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /**
+     * How much of the weather light the frame gets, in [WEATHER_LIGHT_STEPS] steps: it follows
+     * the effect's fade, so the plain wallpaper between cycles keeps its own colors. Steps keep
+     * the number of filters made during a fade small.
+     */
+    private var frameWeatherLightStep: Int = 0
+    /**
+     * The same fade as a 0..1 strength, for everything else laid over the wallpaper during the
+     * effect (light-phase veil, dust, frost): between cycles the wallpaper is left as it is.
+     */
+    private val frameOverlayStrength: Float
+        get() = frameWeatherLightStep / WEATHER_LIGHT_STEPS.toFloat()
     private var weatherPaintEffect: WeatherEffectType? = null
-    /** [WeatherLight.matrixFor] of [weatherPaintEffect]; null when it leaves the wallpaper as is. */
+    private var weatherPaintStep: Int = -1
+    /** Weather light of [weatherPaintEffect] at [weatherPaintStep]; null when it changes nothing. */
     private var weatherMatrix: FloatArray? = null
     /** Subject cutout paints with weather light and light-phase veil combined, by look. */
     private val cutoutBlitPaints = HashMap<Int, Paint>()
@@ -239,15 +252,7 @@ class CssWeatherOverlayRenderer(
     // Time-of-day light (golden, twilight, night): one full-screen veil over the wallpaper, and
     // the same tint applied to the subject cutout's own pixels so it does not pop out of the
     // tinted scene behind it. Indexed by DaylightPhase.ordinal; DAY draws no veil.
-    private val lightVeilPaints = DaylightPhase.entries.map { Paint().apply { color = lightTintColor(it) } }
-    private val lightFastBlitPaints = DaylightPhase.entries.map { phase ->
-        Paint().apply { colorFilter = PorterDuffColorFilter(lightTintColor(phase), PorterDuff.Mode.SRC_ATOP) }
-    }
-    private val lightCutoutPaints = DaylightPhase.entries.map { phase ->
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = PorterDuffColorFilter(lightTintColor(phase), PorterDuff.Mode.SRC_ATOP)
-        }
-    }
+    private val lightVeilPaint = Paint()
     private var lastFlashTintAlpha: Int = -1
 
     private val drawMatrix = Matrix()
@@ -451,7 +456,9 @@ class CssWeatherOverlayRenderer(
         }
         val t = if (autoFadeEnabled) animationTimeSeconds else ((nowNs - startTimeNs) / 1_000_000_000.0).toFloat()
 
-        // Heat shimmer moves, so it belongs to the effect: it fades in and out with it
+        // Heat shimmer moves, so it belongs to the effect: it fades in and out with it, and so
+        // does the weather light
+        frameWeatherLightStep = if (isEffectActive) (effectAlpha * WEATHER_LIGHT_STEPS).roundToInt() else 0
         frameTime = t
         frameShimmer = if (isEffectActive && isDaylight && effectLevels.heat > 0) {
             effectAlpha * (0.6f + 0.4f * cfg.intensity)
@@ -688,7 +695,7 @@ class CssWeatherOverlayRenderer(
                 drying = profile.glassDropsDrying
             )
         }
-        // 6. Frost on the glass: over everything, and not faded with the effect (it stays)
+        // 6. Frost on the glass: over everything, fading in and out with the effect
         drawFrost(canvas, safeW, safeH, isDaylight)
         return true
     }
@@ -699,7 +706,14 @@ class CssWeatherOverlayRenderer(
             val vpCutout = viewportCutoutBitmap
             if (vpCutout != null && !vpCutout.isRecycled) {
                 val blit = cutoutPaint(lightPhase, filtered = false)
-                canvas.drawBitmap(dustedCutout(vpCutout) ?: vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
+                canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
+                // The dusted copy at the fade's strength, like the dust over the wallpaper
+                val dusted = dustedCutout(vpCutout)
+                if (dusted != null && frameOverlayStrength > 0f) {
+                    blit.alpha = (frameOverlayStrength * 255f).roundToInt().coerceIn(0, 255)
+                    canvas.drawBitmap(dusted, viewportCutoutLeft, viewportCutoutTop, blit)
+                    blit.alpha = 255
+                }
                 if (flashStrength > 0.08f) {
                     prepareFlashCutoutPaint(flashStrength)
                     canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, flashCutoutPaint)
@@ -717,9 +731,9 @@ class CssWeatherOverlayRenderer(
     }
 
     /**
-     * Desert dust: a warm, ochre haze over the wallpaper, thicker towards the ground. Part of
-     * the plain frame (it is the air, not a passing effect). The subject cutout drawn later over
-     * the effects gets the same haze ([dustedCutout]), so it matches the wallpaper behind it.
+     * Desert dust: a warm, ochre haze over the wallpaper, thicker towards the ground, faded with
+     * the effect like the rest of its overlays. The subject cutout drawn later over the effects
+     * gets the same haze ([dustedCutout]), so it matches the wallpaper behind it.
      */
     private fun drawDustHaze(canvas: Canvas, width: Int, height: Int, isDaylight: Boolean) {
         val level = frameDustLevel.coerceIn(0, DUST_HAZE_ALPHA.size - 1)
@@ -736,19 +750,33 @@ class CssWeatherOverlayRenderer(
             )
             dustShaderKey = key
         }
+        dustPaint.alpha = (frameOverlayStrength * 255f).roundToInt().coerceIn(0, 255)
+        if (dustPaint.alpha == 0) return
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dustPaint)
+        dustPaint.alpha = 255
     }
 
-    /** Brings [weatherMatrix] and the weather paints up to [frameWeatherLight]; returns the matrix. */
+    /** Brings [weatherMatrix] and the weather paints up to the frame's light; returns the matrix. */
+    /** [lightTintColor] of [phase] at the frame's overlay strength. */
+    private fun scaledTint(phase: DaylightPhase): Int {
+        val tint = lightTintColor(phase)
+        val alpha = ((tint ushr 24) * frameOverlayStrength).roundToInt().coerceIn(0, 255)
+        return (alpha shl 24) or (tint and 0x00FFFFFF)
+    }
+
     private fun updateWeatherPaints(): FloatArray? {
         val effect = frameWeatherLight
-        if (weatherPaintEffect != effect) {
-            val matrix = WeatherLight.matrixFor(effect)
+        val step = frameWeatherLightStep.coerceIn(0, WEATHER_LIGHT_STEPS)
+        if (weatherPaintEffect != effect || weatherPaintStep != step) {
+            val matrix = if (step == 0) null else WeatherLight.matrixFor(effect)?.let {
+                if (step == WEATHER_LIGHT_STEPS) it else WeatherLight.scaled(it, step / WEATHER_LIGHT_STEPS.toFloat())
+            }
             val filter = matrix?.let { ColorMatrixColorFilter(it) }
             weatherBlitPaint.colorFilter = filter
             weatherBitmapPaint.colorFilter = filter
             weatherMatrix = matrix
             weatherPaintEffect = effect
+            weatherPaintStep = step
         }
         return weatherMatrix
     }
@@ -765,18 +793,13 @@ class CssWeatherOverlayRenderer(
      */
     private fun cutoutPaint(lightPhase: DaylightPhase, filtered: Boolean): Paint {
         val matrix = updateWeatherPaints()
-        if (matrix == null) {
-            return when {
-                lightPhase != DaylightPhase.DAY && filtered -> lightCutoutPaints[lightPhase.ordinal]
-                lightPhase != DaylightPhase.DAY -> lightFastBlitPaints[lightPhase.ordinal]
-                filtered -> bitmapPaint
-                else -> fastBlitPaint
-            }
-        }
-        val key = frameWeatherLight.ordinal * DaylightPhase.entries.size + lightPhase.ordinal
+        val veiled = lightPhase != DaylightPhase.DAY && frameWeatherLightStep > 0
+        if (matrix == null && !veiled) return if (filtered) bitmapPaint else fastBlitPaint
+        val look = frameWeatherLight.ordinal * DaylightPhase.entries.size + lightPhase.ordinal
+        val key = look * (WEATHER_LIGHT_STEPS + 1) + frameWeatherLightStep.coerceIn(0, WEATHER_LIGHT_STEPS)
         val cache = if (filtered) cutoutBitmapPaints else cutoutBlitPaints
         return cache.getOrPut(key) {
-            val combined = if (lightPhase == DaylightPhase.DAY) matrix else WeatherLight.withVeil(matrix, lightTintColor(lightPhase))
+            val combined = if (veiled) WeatherLight.withVeil(matrix, scaledTint(lightPhase)) else matrix!!
             val flags = if (filtered) Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG else 0
             Paint(flags).apply { colorFilter = ColorMatrixColorFilter(combined) }
         }
@@ -879,7 +902,9 @@ class CssWeatherOverlayRenderer(
             frostBitmapAspect = aspect
         }
         frostRect.set(0, 0, width, height)
-        frostPaint.alpha = if (isDaylight) 255 else FROST_NIGHT_ALPHA
+        val frostAlpha = (if (isDaylight) 255 else FROST_NIGHT_ALPHA) * frameOverlayStrength
+        if (frostAlpha < 1f) return
+        frostPaint.alpha = frostAlpha.roundToInt().coerceIn(0, 255)
         canvas.drawBitmap(bmp, null, frostRect, frostPaint)
     }
 
@@ -992,8 +1017,8 @@ class CssWeatherOverlayRenderer(
         isDaylight: Boolean,
         lightPhase: DaylightPhase
     ) {
-        val veil = lightVeilPaints[lightPhase.ordinal]
-        val tinted = lightPhase != DaylightPhase.DAY
+        val veil = lightVeilPaint.apply { color = scaledTint(lightPhase) }
+        val tinted = lightPhase != DaylightPhase.DAY && frameOverlayStrength > 0f
         val vpWp = if (!overrideTransformActive) viewportWallpaperBitmap else null
         if (vpWp != null && !vpWp.isRecycled) {
             canvas.drawBitmap(vpWp, 0f, 0f, wallpaperBlitPaint())
@@ -2634,6 +2659,9 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_SPLASH_BOTTOM = 0.99f
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
+
+        /** Steps of the weather light's fade (see frameWeatherLightStep). */
+        private const val WEATHER_LIGHT_STEPS = 24
 
         /** Heat shimmer: the strip it bends (from this share of the height down) and its waves. */
         private const val HEAT_STRIP_TOP = 0.62f
