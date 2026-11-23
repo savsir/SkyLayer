@@ -58,6 +58,7 @@
     <string name="weather_thunderstorm">Gök Gürültülü Fırtına</string>
     <string name="weather_snow">Kar Yağışlı</string>
     <string name="weather_sleet">Karla Karışık Yağmur</string>
+    <string name="weather_hail">Dolu</string>
 
     <!-- Effects Sheet -->
     <string name="sheet_effects_title">Hava Durumu Stüdyosu</string>
@@ -68,6 +69,9 @@
     <string name="sheet_effects_daylight_auto">Otomatik</string>
     <string name="sheet_effects_daylight_day">Gündüz</string>
     <string name="sheet_effects_daylight_night">Gece</string>
+    <string name="sheet_effects_day_flow_label">Gün akışı</string>
+    <string name="sheet_effects_day_flow_now">Şimdi</string>
+    <string name="sheet_effects_day_flow_reset">Sıfırla</string>
     <string name="sheet_effects_condition_label">Önizleme Koşulu</string>
     <string name="sheet_effects_intensity">Efekt Yoğunluğu</string>
     <string name="sheet_effects_droplets">Cam Damlası Kırılması</string>

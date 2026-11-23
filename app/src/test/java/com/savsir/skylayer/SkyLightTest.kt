@@ -43,6 +43,18 @@ class SkyLightTest {
     }
 
     @Test
+    fun `the studio clock override moves the light and day night`() {
+        val atNoon = SkyLayerSnapshot(weather = weather(), clockOverrideMillis = sunrise + 8 * hour)
+        assertEquals(DaylightPhase.DAY, atNoon.activeDaylightPhase)
+        assertTrue(atNoon.activeIsDaylight)
+        val atDusk = atNoon.copy(clockOverrideMillis = sunset + 20 * minute)
+        assertEquals(DaylightPhase.TWILIGHT, atDusk.activeDaylightPhase)
+        assertEquals(WeatherEffectType.CLEAR_NIGHT, atDusk.activeEffectType)
+        assertTrue(atDusk.activeMoonPhase != null)
+        assertEquals(DaylightPhase.GOLDEN, atNoon.copy(clockOverrideMillis = sunset - 30 * minute).activeDaylightPhase)
+    }
+
+    @Test
     fun `next light change lands on the phase boundaries`() {
         val w = weather()
         assertEquals(sunrise + hour, w.nextLightChangeAt(sunrise + 10 * minute))

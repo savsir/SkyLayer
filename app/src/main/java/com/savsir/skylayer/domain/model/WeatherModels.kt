@@ -3,6 +3,7 @@ package com.savsir.skylayer.domain.model
 import androidx.annotation.StringRes
 import com.savsir.skylayer.R
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 enum class WeatherEffectType(@param:StringRes val labelRes: Int) {
     CLEAR_DAY(R.string.weather_clear_day),
@@ -16,7 +17,9 @@ enum class WeatherEffectType(@param:StringRes val labelRes: Int) {
     THUNDERSTORM(R.string.weather_thunderstorm),
     SNOW(R.string.weather_snow),
     /** Rain mixed with snow (sleet, freezing rain): drawn as both at once. */
-    SLEET(R.string.weather_sleet)
+    SLEET(R.string.weather_sleet),
+    /** Thunderstorm with hail: storm, rain and bouncing ice pellets. */
+    HAIL(R.string.weather_hail)
 }
 
 enum class EffectSourceMode {
@@ -96,7 +99,13 @@ data class WeatherState(
     val windBlowsRight: Boolean? = null,
     val cloudLevel: Int? = null,
     /** Sync that first saw the last rain stopped; null while it rains or long after. */
-    val rainEndedAtMillis: Long? = null
+    val rainEndedAtMillis: Long? = null,
+    /** Sticky frost-on-glass level from the temperature ([WeatherLevels.frostLevel]). */
+    val frostLevel: Int? = null,
+    /** Desert dust near the ground in µg/m³ (Open-Meteo air quality); null when unknown. */
+    val dustMicrograms: Double? = null,
+    /** Sticky dust haze level ([WeatherLevels.dustLevel]). */
+    val dustLevel: Int? = null
 ) {
     /** Within the hour after rain stopped: a few drops are left drying on the glass. */
     fun isAfterRainAt(nowMillis: Long = System.currentTimeMillis()): Boolean {
@@ -202,17 +211,25 @@ data class UserSettings(
 data class SkyLayerSnapshot(
     val config: WallpaperConfig = WallpaperConfig(),
     val weather: WeatherState = WeatherState(),
-    val settings: UserSettings = UserSettings()
+    val settings: UserSettings = UserSettings(),
+    /**
+     * Time the snapshot is drawn at instead of now: set only by the Studio's day-flow slider.
+     * Never stored or sent to the bake process.
+     */
+    @Transient val clockOverrideMillis: Long? = null
 ) {
+    private val now: Long
+        get() = clockOverrideMillis ?: System.currentTimeMillis()
+
     val activeEffectType: WeatherEffectType
-        get() = weather.resolveEffectType()
+        get() = weather.resolveEffectType(now)
 
     val activeIsDaylight: Boolean
-        get() = weather.isDaylightAt()
+        get() = weather.isDaylightAt(now)
 
     /** Light over the wallpaper; golden only where [DaylightPhase.allowsGolden]. */
     val activeDaylightPhase: DaylightPhase
-        get() = weather.daylightPhaseAt().under(activeEffectType)
+        get() = weather.daylightPhaseAt(now).under(activeEffectType)
 
     /**
      * Light of the Studio preview: plain day or night when forced, otherwise the live phase while
@@ -222,7 +239,7 @@ data class SkyLayerSnapshot(
         get() {
             if (config.sourceMode != EffectSourceMode.PREVIEW) return activeDaylightPhase
             val isDay = studioPreviewIsDaylight
-            val live = weather.daylightPhaseAt()
+            val live = weather.daylightPhaseAt(now)
             val phase = config.previewDaylightMode.forcedPhase ?: when {
                 live.isDay == isDay -> live
                 isDay -> DaylightPhase.DAY
@@ -240,12 +257,12 @@ data class SkyLayerSnapshot(
 
     private fun moonPhaseFor(effect: WeatherEffectType, isDay: Boolean): MoonPhase? {
         val moonUp = !isDay && (effect == WeatherEffectType.CLEAR_NIGHT || effect == WeatherEffectType.PARTLY_CLOUDY)
-        return if (moonUp) MoonPhase.at(System.currentTimeMillis(), weather.latitude) else null
+        return if (moonUp) MoonPhase.at(now, weather.latitude) else null
     }
 
     /** Levels of [activeEffectType]; fields it does not draw are neutral (see [EffectLevels.relevantTo]). */
     val activeEffectLevels: EffectLevels
-        get() = WeatherLevels.effectLevels(weather).relevantTo(activeEffectType)
+        get() = WeatherLevels.effectLevels(weather, now).relevantTo(activeEffectType)
 
     /**
      * Levels for the Studio preview. A chosen preview effect shows its usual look plus the real
@@ -253,9 +270,14 @@ data class SkyLayerSnapshot(
      */
     val studioPreviewEffectLevels: EffectLevels
         get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {
-            val live = WeatherLevels.effectLevels(weather)
-            EffectLevels(wind = live.wind, windBlowsRight = live.windBlowsRight)
-                .relevantTo(studioPreviewEffectType)
+            val live = WeatherLevels.effectLevels(weather, now)
+            // Frost and dust are about the real air, whatever effect is being previewed
+            EffectLevels(
+                wind = live.wind,
+                windBlowsRight = live.windBlowsRight,
+                frost = live.frost,
+                dust = live.dust
+            ).relevantTo(studioPreviewEffectType)
         } else {
             activeEffectLevels
         }
@@ -265,10 +287,10 @@ data class SkyLayerSnapshot(
             config.previewDaylightMode.forcedPhase?.isDay ?: when (config.previewEffectType) {
                 WeatherEffectType.CLEAR_DAY -> true
                 WeatherEffectType.CLEAR_NIGHT -> false
-                else -> weather.isDaylightAt()
+                else -> weather.isDaylightAt(now)
             }
         } else {
-            weather.isDaylightAt()
+            weather.isDaylightAt(now)
         }
 
     val studioPreviewEffectType: WeatherEffectType

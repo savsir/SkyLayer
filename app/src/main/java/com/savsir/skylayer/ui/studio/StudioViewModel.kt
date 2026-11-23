@@ -54,7 +54,12 @@ data class StudioTransientState(
     val isSearchingCities: Boolean = false,
     val hasSearchedCities: Boolean = false,
     val citySearchFailed: Boolean = false,
-    val isLockShizukuEnabled: Boolean = false
+    val isLockShizukuEnabled: Boolean = false,
+    /**
+     * Time of day (minutes since midnight) the Studio preview is drawn at, from the day-flow
+     * slider; null follows the clock. Only the preview: never stored, never on the wallpaper.
+     */
+    val previewTimeOfDayMinutes: Int? = null
 )
 
 data class StudioUiState(
@@ -258,6 +263,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openSheet(sheet: StudioSheet) {
         transientState.update { it.copy(activeSheet = sheet) }
+    }
+
+    fun setPreviewTimeOfDay(minutes: Int?) {
+        transientState.update { it.copy(previewTimeOfDayMinutes = minutes?.coerceIn(0, MINUTES_PER_DAY - 1)) }
     }
 
     fun closeSheet() {
@@ -465,3 +474,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 }
+
+/** Range of the Studio's day-flow slider. */
+const val MINUTES_PER_DAY = 24 * 60

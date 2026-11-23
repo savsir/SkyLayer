@@ -23,7 +23,9 @@ object WeatherCodeMapper {
             // Freezing rain: ice and rain together, closer to sleet than to plain rain
             66, 67 -> WeatherEffectType.SLEET
             71, 73, 75, 77, 85, 86 -> WeatherEffectType.SNOW
-            95, 96, 99 -> WeatherEffectType.THUNDERSTORM
+            95 -> WeatherEffectType.THUNDERSTORM
+            // Thunderstorm with slight / heavy hail
+            96, 99 -> WeatherEffectType.HAIL
             else -> if (isDaylight) WeatherEffectType.CLEAR_DAY else WeatherEffectType.CLEAR_NIGHT
         }
     }
@@ -52,7 +54,7 @@ object WeatherCodeMapper {
         71, 77, 85 -> PRECIP_LIGHT
         73 -> PRECIP_MODERATE
         75, 86 -> PRECIP_HEAVY
-        // Thunderstorm: plain or with slight hail / with heavy hail
+        // Thunderstorm; hail: slight / heavy
         95, 96 -> PRECIP_MODERATE
         99 -> PRECIP_HEAVY
         else -> PRECIP_MODERATE

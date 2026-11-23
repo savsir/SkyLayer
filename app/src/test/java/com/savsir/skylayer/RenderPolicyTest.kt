@@ -15,7 +15,8 @@ class RenderPolicyTest {
     fun `frame intervals are capped at 30 fps for precipitation and slower for calm skies`() {
         val precip = listOf(
             WeatherEffectType.DRIZZLE, WeatherEffectType.RAIN, WeatherEffectType.HEAVY_RAIN,
-            WeatherEffectType.THUNDERSTORM, WeatherEffectType.SNOW, WeatherEffectType.SLEET
+            WeatherEffectType.THUNDERSTORM, WeatherEffectType.SNOW, WeatherEffectType.SLEET,
+            WeatherEffectType.HAIL
         )
         precip.forEach {
             assertEquals(33L, RenderPolicy.frameIntervalMs(it, lowPower = false, thermalLevel = 0))

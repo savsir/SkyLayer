@@ -122,6 +122,18 @@ class CssWeatherOverlayTest {
         assertTrue(sleet.glassDropCount > 0)
         assertFalse(sleet.showLightning)
 
+        // Hail: a storm with bouncing pellets and less rain than a plain storm
+        val hail = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.HAIL,
+            isDaylight = true,
+            intensity = 0.8f,
+            levels = EffectLevels(wind = WeatherLevels.windLevel(35.0))
+        )
+        assertTrue(hail.showLightning)
+        assertTrue(hail.hailCount in 1..CssWeatherOverlayRenderer.MAX_HAIL_STONES)
+        assertTrue(hail.rainCount in 1 until storm.rainCount)
+        assertEquals(0, storm.hailCount)
+
         // The hour after rain: a dry sky keeps a few drops drying on the glass, rain is unchanged
         val dryingSky = CssWeatherOverlayRenderer.profileFor(
             effectType = WeatherEffectType.PARTLY_CLOUDY,

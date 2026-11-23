@@ -51,6 +51,13 @@ class WeatherCodeMapperTest {
     }
 
     @Test
+    fun `thunderstorms with hail map to hail`() {
+        assertEquals(WeatherEffectType.THUNDERSTORM, WeatherCodeMapper.fromWmoCode(95, true, 20.0))
+        assertEquals(WeatherEffectType.HAIL, WeatherCodeMapper.fromWmoCode(96, true, 20.0))
+        assertEquals(WeatherEffectType.HAIL, WeatherCodeMapper.fromWmoCode(99, false, 20.0))
+    }
+
+    @Test
     fun `freezing rain and mixed rain and snow map to sleet`() {
         assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromWmoCode(66, true, 5.0))
         assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromWmoCode(67, true, 5.0))
@@ -65,7 +72,7 @@ class WeatherCodeMapperTest {
 
     @Test
     fun `all weather effect types have valid string labels`() {
-        assertEquals(11, WeatherEffectType.entries.size)
+        assertEquals(12, WeatherEffectType.entries.size)
         WeatherEffectType.entries.forEach { effect ->
             assert(effect.labelRes != 0)
         }

@@ -22,7 +22,11 @@ data class EffectLevels(
     val cloud: Int? = null,
     val precipitation: Int = WeatherLevels.PRECIP_MODERATE,
     /** Rain stopped within the hour: drying drops on the glass of a dry sky. */
-    val afterRain: Boolean = false
+    val afterRain: Boolean = false,
+    /** Frost on the glass, 0 none … [WeatherLevels.FROST_LEVEL_MAX]; drawn over any effect. */
+    val frost: Int = 0,
+    /** Desert dust haze, 0 none … [WeatherLevels.DUST_LEVEL_MAX]; drawn over any effect. */
+    val dust: Int = 0
 ) {
     /**
      * The same levels with everything [effect] does not draw reset to its default, so the clip key
@@ -38,7 +42,9 @@ data class EffectLevels(
             windBlowsRight = if (windy) windBlowsRight else NEUTRAL.windBlowsRight,
             cloud = if (clouded) cloud else null,
             precipitation = if (precipitating) precipitation else NEUTRAL.precipitation,
-            afterRain = afterRain && !precipitating
+            afterRain = afterRain && !precipitating,
+            frost = frost,
+            dust = dust
         )
     }
 
@@ -54,7 +60,8 @@ fun WeatherEffectType.isPrecipitation(): Boolean = when (this) {
     WeatherEffectType.HEAVY_RAIN,
     WeatherEffectType.THUNDERSTORM,
     WeatherEffectType.SNOW,
-    WeatherEffectType.SLEET -> true
+    WeatherEffectType.SLEET,
+    WeatherEffectType.HAIL -> true
     else -> false
 }
 
@@ -136,6 +143,8 @@ object WeatherLevels {
         }
         return fresh.copy(
             effectType = effect,
+            frostLevel = frostLevel(fresh.temperatureCelsius, prior?.frostLevel),
+            dustLevel = fresh.dustMicrograms?.let { dustLevel(it, prior?.dustLevel) },
             rainEndedAtMillis = rainEndedAt,
             windLevel = windLevel,
             windBlowsRight = blowsRight,
@@ -163,6 +172,25 @@ object WeatherLevels {
         }
     }
 
+    /**
+     * Frost on the glass: 1 at or below 0 °C, 2 at or below −5 °C, with a 1 °C margin so a
+     * temperature around freezing does not frost and thaw the glass on every sync.
+     */
+    fun frostLevel(temperatureCelsius: Double, previous: Int? = null): Int =
+        levelWithHysteresis(-temperatureCelsius, FROST_EDGES_BELOW_ZERO_C, FROST_MARGIN_C, previous)
+
+    /** Dust haze: 1 from 50 µg/m³ (visible haze), 2 from 150 µg/m³ (a dust episode). */
+    fun dustLevel(micrograms: Double, previous: Int? = null): Int =
+        levelWithHysteresis(micrograms, DUST_EDGES_UG, DUST_MARGIN_UG, previous)
+
+    const val FROST_LEVEL_MAX = 2
+    const val DUST_LEVEL_MAX = 2
+    /** Degrees below zero where frost starts and thickens (the value compared is −temperature). */
+    private val FROST_EDGES_BELOW_ZERO_C = doubleArrayOf(0.0, 5.0)
+    private const val FROST_MARGIN_C = 1.0
+    private val DUST_EDGES_UG = doubleArrayOf(50.0, 150.0)
+    private const val DUST_MARGIN_UG = 15.0
+
     private fun WeatherEffectType.isWet(): Boolean = isPrecipitation() && this != WeatherEffectType.SNOW
 
     /** How long drops stay drying on the glass after the rain stopped. */
@@ -180,7 +208,9 @@ object WeatherLevels {
         windBlowsRight = weather.windBlowsRight ?: EffectLevels.NEUTRAL.windBlowsRight,
         cloud = weather.cloudLevel ?: cloudLevel(weather.cloudCoverPercent),
         precipitation = weather.precipitationLevel.coerceIn(PRECIP_LIGHT, PRECIP_HEAVY),
-        afterRain = weather.isAfterRainAt(nowMillis)
+        afterRain = weather.isAfterRainAt(nowMillis),
+        frost = weather.frostLevel ?: frostLevel(weather.temperatureCelsius),
+        dust = weather.dustLevel ?: weather.dustMicrograms?.let { dustLevel(it) } ?: 0
     )
 
     /**

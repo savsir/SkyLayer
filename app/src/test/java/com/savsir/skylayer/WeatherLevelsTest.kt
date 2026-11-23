@@ -170,6 +170,40 @@ class WeatherLevelsTest {
     }
 
     @Test
+    fun `frost forms below freezing and stays until clearly above`() {
+        assertEquals(0, WeatherLevels.frostLevel(1.0))
+        assertEquals(1, WeatherLevels.frostLevel(0.0))
+        assertEquals(2, WeatherLevels.frostLevel(-6.0))
+        // Around freezing it sticks: thawing needs more than 1 °C, a thicker frost below −6 °C
+        assertEquals(1, WeatherLevels.frostLevel(0.8, previous = 1))
+        assertEquals(0, WeatherLevels.frostLevel(1.5, previous = 1))
+        assertEquals(1, WeatherLevels.frostLevel(-5.5, previous = 1))
+        assertEquals(2, WeatherLevels.frostLevel(-6.5, previous = 1))
+    }
+
+    @Test
+    fun `dust haze follows dust episodes with a margin`() {
+        assertEquals(0, WeatherLevels.dustLevel(20.0))
+        assertEquals(1, WeatherLevels.dustLevel(80.0))
+        assertEquals(2, WeatherLevels.dustLevel(400.0))
+        assertEquals(1, WeatherLevels.dustLevel(40.0, previous = 1))
+        assertEquals(0, WeatherLevels.dustLevel(30.0, previous = 1))
+        // No dust reading at all (request failed) means no haze
+        assertEquals(0, WeatherLevels.effectLevels(WeatherState()).dust)
+    }
+
+    @Test
+    fun `frost and dust split the clips of every effect`() {
+        val mild = WeatherState(effectType = WeatherEffectType.CLOUDY, temperatureCelsius = 4.0, updatedAtMillis = 1L)
+        val frozen = mild.copy(temperatureCelsius = -3.0)
+        val dusty = mild.copy(dustMicrograms = 200.0)
+        assertNotEquals(keyOf(mild), keyOf(frozen))
+        assertNotEquals(keyOf(mild), keyOf(dusty))
+        // But only by level: a slightly different reading keeps the clip
+        assertEquals(keyOf(dusty), keyOf(mild.copy(dustMicrograms = 220.0)))
+    }
+
+    @Test
     fun `states saved before levels existed still get levels`() {
         val legacy = WeatherState(effectType = WeatherEffectType.SNOW, windSpeedKmh = 33.0, updatedAtMillis = 1L)
         val levels = WeatherLevels.effectLevels(legacy)

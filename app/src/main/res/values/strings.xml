@@ -58,6 +58,7 @@
     <string name="weather_thunderstorm">Thunderstorm</string>
     <string name="weather_snow">Snow</string>
     <string name="weather_sleet">Sleet</string>
+    <string name="weather_hail">Hail</string>
 
     <!-- Effects Sheet -->
     <string name="sheet_effects_title">Weather Studio</string>
@@ -68,6 +69,9 @@
     <string name="sheet_effects_daylight_auto">Auto</string>
     <string name="sheet_effects_daylight_day">Day</string>
     <string name="sheet_effects_daylight_night">Night</string>
+    <string name="sheet_effects_day_flow_label">Day flow</string>
+    <string name="sheet_effects_day_flow_now">Now</string>
+    <string name="sheet_effects_day_flow_reset">Reset</string>
     <string name="sheet_effects_condition_label">Preview Condition</string>
     <string name="sheet_effects_intensity">Effect Intensity</string>
     <string name="sheet_effects_droplets">Glass Droplets Refraction</string>

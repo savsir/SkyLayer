@@ -78,9 +78,21 @@ class WeatherRepository(
         // runCatching also catches cancellation; it must not turn into a "weather error"
         (fetched.exceptionOrNull() as? CancellationException)?.let { throw it }
 
+        // Optional: a failed dust request only means no dust haze, never a failed sync
+        val dust = if (fetched.isSuccess) {
+            runCatching { openMeteoProvider.fetchDust(lat, lon) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        } else {
+            null
+        }
+
         return fetched.map { fetchedState ->
             // Keep the last sync's levels while values stay near them, so effect clips are reused
-            val state = WeatherLevels.settle(fresh = fetchedState, previous = snapshot.weather)
+            val state = WeatherLevels.settle(
+                fresh = fetchedState.copy(dustMicrograms = dust),
+                previous = snapshot.weather
+            )
             preferences.saveWeatherState(state)
             WeatherRefresh(state = state, apiKeyRejected = apiKeyRejected)
         }

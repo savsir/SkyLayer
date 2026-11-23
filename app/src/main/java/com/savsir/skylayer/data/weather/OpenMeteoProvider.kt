@@ -71,6 +71,19 @@ class OpenMeteoProvider(
         )
     }
 
+    /**
+     * Desert dust near the ground (µg/m³) from the Open-Meteo air quality API (CAMS), or null
+     * where it is not reported. Works for either weather provider; it only tints the sky.
+     */
+    suspend fun fetchDust(latitude: Double, longitude: Double): Double? {
+        val response: AirQualityResponse = httpClient.get("https://air-quality-api.open-meteo.com/v1/air-quality") {
+            parameter("latitude", latitude)
+            parameter("longitude", longitude)
+            parameter("current", "dust")
+        }.body()
+        return response.current?.dust?.takeIf { it.isFinite() && it >= 0.0 }
+    }
+
     private fun parseDailyIsoToEpochMillis(iso: String?, utcOffsetSeconds: Int): Long? {
         if (iso.isNullOrBlank()) return null
         return runCatching {
@@ -124,6 +137,16 @@ class OpenMeteoProvider(
         @SerialName("cloud_cover") val cloudCover: Int = 0,
         @SerialName("wind_speed_10m") val windSpeed10m: Double = 0.0,
         @SerialName("wind_direction_10m") val windDirection10m: Double? = null
+    )
+
+    @Serializable
+    internal data class AirQualityResponse(
+        val current: AirQualityCurrent? = null
+    )
+
+    @Serializable
+    internal data class AirQualityCurrent(
+        val dust: Double? = null
     )
 
     @Serializable

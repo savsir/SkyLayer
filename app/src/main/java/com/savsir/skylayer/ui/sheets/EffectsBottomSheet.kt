@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,6 +36,8 @@ import com.savsir.skylayer.domain.model.PreviewDaylightMode
 import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.ui.components.iconVector
+import com.savsir.skylayer.ui.studio.MINUTES_PER_DAY
+import java.time.LocalTime
 import kotlin.math.roundToInt
 
 @OptIn(
@@ -46,6 +49,8 @@ import kotlin.math.roundToInt
 fun EffectsBottomSheet(
     config: WallpaperConfig,
     resolvedPreviewEffect: WeatherEffectType,
+    previewTimeOfDayMinutes: Int?,
+    onPreviewTimeOfDayChanged: (Int?) -> Unit,
     onDismiss: () -> Unit,
     onSourceModeChanged: (EffectSourceMode) -> Unit,
     onPreviewEffectSelected: (WeatherEffectType) -> Unit,
@@ -152,6 +157,11 @@ fun EffectsBottomSheet(
                 )
             }
 
+            DayFlowSlider(
+                minutes = previewTimeOfDayMinutes,
+                onMinutesChange = onPreviewTimeOfDayChanged
+            )
+
             Text(
                 text = stringResource(R.string.sheet_effects_condition_label),
                 style = MaterialTheme.typography.labelLarge,
@@ -189,6 +199,52 @@ fun EffectsBottomSheet(
                 onValueChange = onIntensityChanged
             )
         }
+    }
+}
+
+/**
+ * Moves the Studio preview through today: golden hour, twilight, night and the moon follow.
+ * Null follows the clock; the label then says "Now".
+ */
+@Composable
+private fun DayFlowSlider(
+    minutes: Int?,
+    onMinutesChange: (Int?) -> Unit
+) {
+    val nowMinutes = LocalTime.now().let { it.hour * 60 + it.minute }
+    val shown = minutes ?: nowMinutes
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.sheet_effects_day_flow_label),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (minutes == null) {
+                        stringResource(R.string.sheet_effects_day_flow_now)
+                    } else {
+                        "%02d:%02d".format(shown / 60, shown % 60)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (minutes != null) {
+                    TextButton(onClick = { onMinutesChange(null) }) {
+                        Text(text = stringResource(R.string.sheet_effects_day_flow_reset))
+                    }
+                }
+            }
+        }
+        Slider(
+            value = shown.toFloat(),
+            onValueChange = { onMinutesChange(it.roundToInt()) },
+            valueRange = 0f..(MINUTES_PER_DAY - 1).toFloat()
+        )
     }
 }
 

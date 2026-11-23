@@ -2,6 +2,7 @@ package com.savsir.skylayer.ui.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Dehaze
 import androidx.compose.material.icons.rounded.Grain
@@ -27,4 +28,5 @@ fun WeatherEffectType.iconVector(): ImageVector = when (this) {
     WeatherEffectType.THUNDERSTORM -> Icons.Rounded.Thunderstorm
     WeatherEffectType.SNOW -> Icons.Rounded.AcUnit
     WeatherEffectType.SLEET -> Icons.Rounded.SevereCold
+    WeatherEffectType.HAIL -> Icons.Rounded.BubbleChart
 }

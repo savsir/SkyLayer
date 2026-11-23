@@ -219,7 +219,9 @@ internal class VideoWallpaperPresenter(
         val wantedStillKey = with(snap.config) {
             "$wallpaperVersion|$wallpaperScale|$wallpaperOffsetX|$wallpaperOffsetY|$width|$height|" +
                 "${snap.activeIsDaylight}|${snap.activeDaylightPhase}|" +
-                "${CssWeatherOverlayRenderer.lightTintColor(snap.activeDaylightPhase)}"
+                "${CssWeatherOverlayRenderer.lightTintColor(snap.activeDaylightPhase)}|" +
+                // Frost on the glass and dust haze stay on the plain frame between cycles
+                "${snap.activeEffectLevels.frost}|${snap.activeEffectLevels.dust}"
         }
         if (wantedStillKey != stillKey || stillPixels == null) {
             val built = runCatching { buildStillFrame(snap) }

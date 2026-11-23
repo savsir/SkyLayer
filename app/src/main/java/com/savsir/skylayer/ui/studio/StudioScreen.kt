@@ -82,6 +82,8 @@ import com.savsir.skylayer.ui.sheets.EffectsBottomSheet
 import com.savsir.skylayer.ui.sheets.HowToUseBottomSheet
 import com.savsir.skylayer.ui.sheets.LocationBottomSheet
 import com.savsir.skylayer.ui.sheets.SettingsBottomSheet
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -100,6 +102,20 @@ fun StudioScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val snapshot = uiState.snapshot
     val transient = uiState.transient
+    // The day-flow slider moves only the preview's clock: light phase, day/night and moon
+    val previewSnapshot = remember(snapshot, transient.previewTimeOfDayMinutes) {
+        val minutes = transient.previewTimeOfDayMinutes
+        if (minutes == null) {
+            snapshot
+        } else {
+            val atMillis = LocalDate.now()
+                .atStartOfDay(ZoneId.systemDefault())
+                .plusMinutes(minutes.toLong())
+                .toInstant()
+                .toEpochMilli()
+            snapshot.copy(clockOverrideMillis = atMillis)
+        }
+    }
 
     LaunchedEffect(transient.transientMessageRes) {
         val msgRes = transient.transientMessageRes ?: return@LaunchedEffect
@@ -111,7 +127,7 @@ fun StudioScreen(
         Box(modifier = Modifier.fillMaxSize()) {
         // Full-bleed CSS-style Canvas live preview with pinch-zoom & pan
         WeatherPreviewSurface(
-            snapshot = snapshot,
+            snapshot = previewSnapshot,
             wallpaperStorage = wallpaperStorage,
             modifier = Modifier.fillMaxSize(),
             isThrottled = transient.activeSheet != null,
@@ -402,7 +418,9 @@ fun StudioScreen(
         StudioSheet.EFFECTS -> {
             EffectsBottomSheet(
                 config = snapshot.config,
-                resolvedPreviewEffect = snapshot.studioPreviewEffectType,
+                resolvedPreviewEffect = previewSnapshot.studioPreviewEffectType,
+                previewTimeOfDayMinutes = transient.previewTimeOfDayMinutes,
+                onPreviewTimeOfDayChanged = { viewModel.setPreviewTimeOfDay(it) },
                 onDismiss = { viewModel.closeSheet() },
                 onSourceModeChanged = { viewModel.setSourceMode(it) },
                 onPreviewEffectSelected = { viewModel.setPreviewEffect(it) },

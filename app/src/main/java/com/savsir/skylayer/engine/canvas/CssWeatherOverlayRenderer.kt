@@ -33,6 +33,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -67,6 +68,8 @@ internal data class EffectRenderProfile(
     /** Drops left after rain: they only dry up, none run down the glass. */
     val glassDropsDrying: Boolean = false,
     val snowCount: Int = 0,
+    /** Ice pellets falling fast and bouncing off the ground. */
+    val hailCount: Int = 0,
     /** How far wind carries snow sideways over one fall, as a fraction of the screen width. */
     val snowWindFrac: Float = 0f,
     val showLightning: Boolean = false,
@@ -160,6 +163,27 @@ class CssWeatherOverlayRenderer(
     /** Indexed by [StarSpec.tint]: cool blue-white, neutral white, warm yellow. */
     private val starBitmaps = arrayOfNulls<Bitmap>(STAR_TINTS)
     private var moonDiscBitmap: Bitmap? = null
+    /** Frost and dust levels of the frame being drawn (from its EffectLevels). */
+    private var frameFrostLevel: Int = 0
+    private var frameDustLevel: Int = 0
+    /** Frost texture ([bakeFrostBitmap]) for [frostBitmapLevel] at [frostBitmapAspect]. */
+    private var frostBitmap: Bitmap? = null
+    private var frostBitmapLevel: Int = 0
+    private var frostBitmapAspect: Float = 0f
+    private val frostPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val frostRect = Rect()
+    /** Dust haze gradient for [dustShaderKey] (level, height, day). */
+    private val dustPaint = Paint()
+    private var dustShaderKey: Long = Long.MIN_VALUE
+    /**
+     * The viewport cutout with the dust haze already on it, so the subject redrawn over the
+     * effects matches the dusty wallpaper behind it (the mask also holds bits of sky, e.g.
+     * between branches, which would otherwise show through clear).
+     */
+    private var dustedCutoutBitmap: Bitmap? = null
+    private var dustedCutoutSource: Bitmap? = null
+    private var dustedCutoutKey: Long = Long.MIN_VALUE
+    private val dustAtopPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP) }
     /** Full-moon pixels, baked once; each phase is cut from them ([applyMoonPhase]). */
     private var moonAlbedoPixels: IntArray? = null
     private var moonDiscPhase: MoonPhase? = null
@@ -323,6 +347,8 @@ class CssWeatherOverlayRenderer(
         val isDaylight = if (usePreviewOverride) snapshot.studioPreviewIsDaylight else snapshot.activeIsDaylight
         val effectLevels = if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
         val lightPhase = if (usePreviewOverride) snapshot.studioPreviewDaylightPhase else snapshot.activeDaylightPhase
+        frameFrostLevel = effectLevels.frost
+        frameDustLevel = effectLevels.dust
         wantedMoonPhase = (if (usePreviewOverride) snapshot.studioPreviewMoonPhase else snapshot.activeMoonPhase)
             ?: FULL_MOON
 
@@ -424,12 +450,14 @@ class CssWeatherOverlayRenderer(
                     isDaylight = isDaylight
                 )
             }
+            drawFrost(canvas, safeW, safeH, isDaylight)
             return isPendingFadeIn
         }
 
         // Severe device heat: leave only the plain wallpaper and let the render thread sleep.
         val thermal = thermalLevel
         if (thermal >= RenderPolicy.THERMAL_PAUSED) {
+            drawFrost(canvas, safeW, safeH, isDaylight)
             return false
         }
 
@@ -443,6 +471,7 @@ class CssWeatherOverlayRenderer(
         val rainTotal = (profile.rainCount * particleScale).roundToInt()
         val snowTotal = (profile.snowCount * particleScale).roundToInt()
         val glassDropTotal = (profile.glassDropCount * particleScale).roundToInt()
+        val hailTotal = (profile.hailCount * particleScale).roundToInt()
 
         // Stationary celestial sky elements (moon & stars remain fixed without parallax sway)
         if (profile.showMoonAndStars) {
@@ -589,6 +618,19 @@ class CssWeatherOverlayRenderer(
             )
         }
 
+        if (hailTotal > 0) {
+            drawHailStones(
+                canvas = canvas,
+                width = safeW,
+                height = safeH,
+                t = t,
+                count = hailTotal,
+                slantDeg = profile.rainSlantDeg,
+                alphaScale = effectAlpha * rainFlashBoost.coerceAtMost(1.3f),
+                isDaylight = isDaylight
+            )
+        }
+
         if (profile.fogBandCount > 0) {
             val bandCount = profile.fogBandCount.coerceAtMost(4)
             drawFogLayers(
@@ -618,6 +660,8 @@ class CssWeatherOverlayRenderer(
                 drying = profile.glassDropsDrying
             )
         }
+        // 6. Frost on the glass: over everything, and not faded with the effect (it stays)
+        drawFrost(canvas, safeW, safeH, isDaylight)
         return true
     }
 
@@ -628,7 +672,7 @@ class CssWeatherOverlayRenderer(
             val vpCutout = viewportCutoutBitmap
             if (vpCutout != null && !vpCutout.isRecycled) {
                 val blit = if (untinted) fastBlitPaint else lightFastBlitPaints[lightPhase.ordinal]
-                canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
+                canvas.drawBitmap(dustedCutout(vpCutout) ?: vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
                 if (flashStrength > 0.08f) {
                     prepareFlashCutoutPaint(flashStrength)
                     canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, flashCutoutPaint)
@@ -643,6 +687,171 @@ class CssWeatherOverlayRenderer(
             prepareFlashCutoutPaint(flashStrength)
             canvas.drawBitmap(cutout, cutoutDrawMatrix, flashCutoutPaint)
         }
+    }
+
+    /**
+     * Desert dust: a warm, ochre haze over the wallpaper, thicker towards the ground. Part of
+     * the plain frame (it is the air, not a passing effect). The subject cutout drawn later over
+     * the effects gets the same haze ([dustedCutout]), so it matches the wallpaper behind it.
+     */
+    private fun drawDustHaze(canvas: Canvas, width: Int, height: Int, isDaylight: Boolean) {
+        val level = frameDustLevel.coerceIn(0, DUST_HAZE_ALPHA.size - 1)
+        if (level == 0) return
+        val key = (level.toLong() shl 40) or (height.toLong() shl 1) or (if (isDaylight) 1L else 0L)
+        if (key != dustShaderKey) {
+            val strength = DUST_HAZE_ALPHA[level] * (if (isDaylight) 1f else DUST_NIGHT_SCALE)
+            fun dust(alpha: Float) = Color.argb((alpha * 255f).roundToInt().coerceIn(0, 255), 200, 136, 70)
+            dustPaint.shader = LinearGradient(
+                0f, 0f, 0f, height.toFloat(),
+                intArrayOf(dust(strength * 0.75f), dust(strength * 0.9f), dust(strength)),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            dustShaderKey = key
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dustPaint)
+    }
+
+    /**
+     * [cutout] with the same dust gradient the wallpaper got in [drawDustHaze] (which runs first
+     * every frame, so [dustPaint] holds the current shader), applied only to its own pixels.
+     * Null without dust.
+     */
+    private fun dustedCutout(cutout: Bitmap): Bitmap? {
+        if (frameDustLevel <= 0) return null
+        val shader = dustPaint.shader ?: return null
+        val current = dustedCutoutBitmap
+        if (current != null && !current.isRecycled && dustedCutoutSource === cutout && dustedCutoutKey == dustShaderKey) {
+            return current
+        }
+        // The old bitmap is only dropped, never recycled: the RenderThread may still draw it
+        val dusted = Bitmap.createBitmap(cutout.width, cutout.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(dusted)
+        c.drawBitmap(cutout, 0f, 0f, null)
+        // The gradient is in screen coordinates; shift it so it lines up with the wallpaper's
+        c.translate(-viewportCutoutLeft, -viewportCutoutTop)
+        dustAtopPaint.shader = shader
+        c.drawRect(
+            viewportCutoutLeft,
+            viewportCutoutTop,
+            viewportCutoutLeft + cutout.width,
+            viewportCutoutTop + cutout.height,
+            dustAtopPaint
+        )
+        dustAtopPaint.shader = null
+        dustedCutoutBitmap = dusted
+        dustedCutoutSource = cutout
+        dustedCutoutKey = dustShaderKey
+        return dusted
+    }
+
+    /** Frost creeping in from the edges and corners of the glass when it freezes. */
+    private fun drawFrost(canvas: Canvas, width: Int, height: Int, isDaylight: Boolean) {
+        val level = frameFrostLevel.coerceIn(0, FROST_REACH.size - 1)
+        if (level == 0) return
+        val aspect = height / width.coerceAtLeast(1).toFloat()
+        var bmp = frostBitmap
+        if (bmp == null || bmp.isRecycled || frostBitmapLevel != level || abs(frostBitmapAspect - aspect) > 0.01f) {
+            // The old bitmap is only dropped, never recycled: the RenderThread may still draw it
+            bmp = bakeFrostBitmap(level, aspect)
+            frostBitmap = bmp
+            frostBitmapLevel = level
+            frostBitmapAspect = aspect
+        }
+        frostRect.set(0, 0, width, height)
+        frostPaint.alpha = if (isDaylight) 255 else FROST_NIGHT_ALPHA
+        canvas.drawBitmap(bmp, null, frostRect, frostPaint)
+    }
+
+    /**
+     * Frost texture at a fraction of the screen size (it is soft anyway): a milky, icy veil that
+     * fades gently in from the edges and further into the corners. The edge distance is warped
+     * by a low-frequency noise, so the inner border flows organically instead of following the
+     * screen as a band, and a low-contrast fine grain gives the ice some texture.
+     */
+    private fun bakeFrostBitmap(level: Int, aspect: Float): Bitmap {
+        val w = FROST_TEXTURE_WIDTH
+        val h = (w * aspect).roundToInt().coerceAtLeast(1)
+        val reach = FROST_REACH[level]
+        val pixels = IntArray(w * h)
+        for (y in 0 until h) {
+            val ny = y / h.toFloat()
+            for (x in 0 until w) {
+                val nx = x / w.toFloat()
+                // Domain warp: shifts the point by up to FROST_WARP of the width
+                val warp = CloudBitmapBaker.fbm2d(nx * 2.6f, ny * 2.6f * aspect, seed = 307, octaves = 3) - 0.5f
+                val wx = nx + warp * FROST_WARP
+                val wy = ny + warp * FROST_WARP / aspect
+                // Distances in screen-width units, so the frost is equally deep on all sides
+                val dxEdge = min(wx, 1f - wx).coerceAtLeast(0f)
+                val dyEdge = (min(wy, 1f - wy) * aspect).coerceAtLeast(0f)
+                val edge = min(dxEdge, dyEdge)
+                val corner = hypot(dxEdge, dyEdge)
+                val fromEdges = 1f - CloudBitmapBaker.smoothstep(0f, reach * 1.6f, edge)
+                val fromCorners = 1f - CloudBitmapBaker.smoothstep(0f, reach * 2.8f, corner)
+                // Screen-combined, so the corners blend in without a seam
+                val cover = 1f - (1f - fromEdges * fromEdges) * (1f - 0.75f * fromCorners * fromCorners)
+                if (cover <= 0.01f) continue
+                val grain = 0.80f + 0.20f * CloudBitmapBaker.fbm2d(wx * 24f, wy * 24f * aspect, seed = 331, octaves = 4)
+                val a = (cover * grain * FROST_MAX_ALPHA * 255f).roundToInt().coerceIn(0, 255)
+                pixels[y * w + x] = Color.argb(a, 228, 238, 250)
+            }
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Hail: small, bright ice pellets falling fast along the rain's slant; each one bounces once
+     * off the ground near the bottom of the screen and fades.
+     */
+    private fun drawHailStones(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        t: Float,
+        count: Int,
+        slantDeg: Float,
+        alphaScale: Float,
+        isDaylight: Boolean
+    ) {
+        val pellet = (if (isDaylight) snowFlakeDayBitmap else snowFlakeNightBitmap) ?: return
+        if (pellet.isRecycled || count <= 0 || alphaScale <= 0.01f) return
+        val drift = -sin(Math.toRadians(slantDeg.toDouble())).toFloat()
+        val endIndex = count.coerceAtMost(HAIL_STONES.size)
+        for (i in 0 until endIndex) {
+            val stone = HAIL_STONES[i]
+            val cycles = t / stone.durationSec + stone.phase
+            val fall = floor(cycles)
+            val p = cycles - fall
+            val seed = i * 977 + fall.toInt() * 6007
+            val landY = height * (HAIL_LAND_TOP + (1f - HAIL_LAND_TOP) * pseudoRand(seed, 701))
+            val startX = width * (-0.05f + 1.10f * pseudoRand(seed, 709))
+            val startY = -height * 0.05f
+            val fallTravel = landY - startY
+            val size = stone.sizeDp * density
+            var x: Float
+            var y: Float
+            var env = 1f
+            if (p < HAIL_FALL_SHARE) {
+                val k = p / HAIL_FALL_SHARE
+                y = startY + fallTravel * k
+                x = startX + drift * fallTravel * k
+            } else {
+                // The bounce: a short hop up and sideways, fading out
+                val k = (p - HAIL_FALL_SHARE) / (1f - HAIL_FALL_SHARE)
+                val hop = height * stone.bounceFrac
+                y = landY - hop * 4f * k * (1f - k)
+                x = startX + drift * fallTravel + stone.bounceSide * size * 3f * k
+                env = 1f - k * k
+            }
+            val alpha = (stone.opacity * env * alphaScale * 255f).roundToInt().coerceIn(0, 255)
+            if (alpha <= 3) continue
+            val half = size * 0.5f
+            drawRect.set(x - half, y - half, x + half, y + half)
+            particlePaint.alpha = alpha
+            canvas.drawBitmap(pellet, null, drawRect, particlePaint)
+        }
+        particlePaint.alpha = 255
     }
 
     private fun prepareFlashCutoutPaint(flashStrength: Float) {
@@ -668,12 +877,14 @@ class CssWeatherOverlayRenderer(
         val vpWp = if (!overrideTransformActive) viewportWallpaperBitmap else null
         if (vpWp != null && !vpWp.isRecycled) {
             canvas.drawBitmap(vpWp, 0f, 0f, fastBlitPaint)
+            drawDustHaze(canvas, width, height, isDaylight)
             if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
         }
         val wp = rawWallpaperBitmap
         if (wp != null && !wp.isRecycled) {
             canvas.drawBitmap(wp, wallpaperMatrix, bitmapPaint)
+            drawDustHaze(canvas, width, height, isDaylight)
             if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
         }
@@ -681,6 +892,7 @@ class CssWeatherOverlayRenderer(
         shapePaint.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shapePaint)
         shapePaint.shader = null
+        drawDustHaze(canvas, width, height, isDaylight)
         // The built-in night backdrop gradient is already dark; only golden and twilight tint it
         if (tinted && lightPhase != DaylightPhase.NIGHT) {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
@@ -1488,7 +1700,7 @@ class CssWeatherOverlayRenderer(
         if (profile.glassDropCount > 0) {
             glassDropBitmaps.forEach(::prepareTexture)
         }
-        if (profile.snowCount > 0) {
+        if (profile.snowCount > 0 || profile.hailCount > 0) {
             prepareTexture(if (isDaylight) snowFlakeDayBitmap else snowFlakeNightBitmap)
             prepareTexture(if (isDaylight) snowBokehDayBitmap else snowBokehNightBitmap)
         }
@@ -2245,6 +2457,11 @@ class CssWeatherOverlayRenderer(
         }
         moonDiscBitmap.drop()
         moonDiscBitmap = null
+        frostBitmap.drop()
+        frostBitmap = null
+        dustedCutoutBitmap.drop()
+        dustedCutoutBitmap = null
+        dustedCutoutSource = null
         moonDiscPhase = null
         sunRayBitmap.drop()
         sunRayBitmap = null
@@ -2293,6 +2510,46 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_SPLASH_BOTTOM = 0.99f
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
+
+        /** Frost band width per frost level, as a share of the screen width (0 = none). */
+        private val FROST_REACH = floatArrayOf(0f, 0.08f, 0.15f)
+        private const val FROST_MAX_ALPHA = 0.62f
+        private const val FROST_NIGHT_ALPHA = 170
+        private const val FROST_TEXTURE_WIDTH = 400
+        /** How far the noise moves the frost's inner border, as a share of the width. */
+        private const val FROST_WARP = 0.12f
+        /** Dust haze opacity at the ground per dust level (0 = none); weaker at night. */
+        private val DUST_HAZE_ALPHA = floatArrayOf(0f, 0.25f, 0.38f)
+        private const val DUST_NIGHT_SCALE = 0.6f
+
+        internal const val MAX_HAIL_STONES = 120
+        /** Hail lands somewhere below this share of the height. */
+        private const val HAIL_LAND_TOP = 0.78f
+        /** Share of a pellet's cycle spent falling; the rest is the bounce. */
+        private const val HAIL_FALL_SHARE = 0.82f
+
+        private data class HailStoneSpec(
+            val phase: Float,
+            val durationSec: Float,
+            val sizeDp: Float,
+            val opacity: Float,
+            val bounceFrac: Float,
+            val bounceSide: Float
+        )
+
+        private val HAIL_STONES: List<HailStoneSpec> = List(MAX_HAIL_STONES) { idx ->
+            val r1 = pseudoRand(idx, 811)
+            val r2 = pseudoRand(idx, 823)
+            val r3 = pseudoRand(idx, 829)
+            HailStoneSpec(
+                phase = r1,
+                durationSec = 0.85f + r2 * 0.45f,
+                sizeDp = 3.2f + r3 * 2.8f,
+                opacity = 0.75f + r2 * 0.25f,
+                bounceFrac = 0.015f + r3 * 0.03f,
+                bounceSide = if (r1 < 0.5f) -1f else 1f
+            )
+        }
 
         /** Drops drying after rain are smaller and fainter than drops during rain. */
         private const val DRYING_DROP_SIZE = 0.8f
@@ -2785,6 +3042,20 @@ class CssWeatherOverlayRenderer(
                     rainAlphaScale = 1.0f,
                     rainSlantDeg = rainSlant(1.5f),
                     glassDropCount = scaledCount(28 + 14 * safeIntensity, countScale, MAX_GLASS_DROPS),
+                    showLightning = true
+                )
+                WeatherEffectType.HAIL -> EffectRenderProfile(
+                    cloudLayers = listOf(
+                        CloudLayerSpec(CloudTone.STORM, driftIndex = 1, topFraction = -0.02f, opacity = 0.94f, flipHorizontal = false, heightFraction = 0.40f),
+                        CloudLayerSpec(CloudTone.HEAVY, driftIndex = 2, topFraction = -0.04f, opacity = 0.76f, flipHorizontal = true, heightFraction = 0.36f)
+                    ),
+                    // Less rain than a plain storm, so the pellets stand out between the streaks
+                    rainCount = scaledCount(170 + 80 * safeIntensity, countScale, MAX_RAIN_DROPS),
+                    rainSpeedScale = 1.2f * speedScale,
+                    rainAlphaScale = 0.9f,
+                    rainSlantDeg = rainSlant(1.5f),
+                    glassDropCount = scaledCount(22 + 12 * safeIntensity, countScale, MAX_GLASS_DROPS),
+                    hailCount = scaledCount(60 + 40 * safeIntensity, countScale, MAX_HAIL_STONES),
                     showLightning = true
                 )
                 WeatherEffectType.SNOW -> EffectRenderProfile(
