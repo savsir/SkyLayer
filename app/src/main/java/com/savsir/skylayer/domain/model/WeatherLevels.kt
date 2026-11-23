@@ -26,7 +26,9 @@ data class EffectLevels(
     /** Frost on the glass, 0 none … [WeatherLevels.FROST_LEVEL_MAX]; drawn over any effect. */
     val frost: Int = 0,
     /** Desert dust haze, 0 none … [WeatherLevels.DUST_LEVEL_MAX]; drawn over any effect. */
-    val dust: Int = 0
+    val dust: Int = 0,
+    /** Heat shimmer above hot ground (0 or 1); only under a sunny sky. */
+    val heat: Int = 0
 ) {
     /**
      * The same levels with everything [effect] does not draw reset to its default, so the clip key
@@ -44,7 +46,8 @@ data class EffectLevels(
             precipitation = if (precipitating) precipitation else NEUTRAL.precipitation,
             afterRain = afterRain && !precipitating,
             frost = frost,
-            dust = dust
+            dust = dust,
+            heat = if (effect == WeatherEffectType.CLEAR_DAY || effect == WeatherEffectType.PARTLY_CLOUDY) heat else 0
         )
     }
 
@@ -145,6 +148,7 @@ object WeatherLevels {
             effectType = effect,
             frostLevel = frostLevel(fresh.temperatureCelsius, prior?.frostLevel),
             dustLevel = fresh.dustMicrograms?.let { dustLevel(it, prior?.dustLevel) },
+            heatLevel = heatLevel(fresh.temperatureCelsius, prior?.heatLevel),
             rainEndedAtMillis = rainEndedAt,
             windLevel = windLevel,
             windBlowsRight = blowsRight,
@@ -183,6 +187,13 @@ object WeatherLevels {
     fun dustLevel(micrograms: Double, previous: Int? = null): Int =
         levelWithHysteresis(micrograms, DUST_EDGES_UG, DUST_MARGIN_UG, previous)
 
+    /** Heat shimmer from 33 °C, kept until it is clearly cooler (1.5 °C margin). */
+    fun heatLevel(temperatureCelsius: Double, previous: Int? = null): Int =
+        levelWithHysteresis(temperatureCelsius, HEAT_EDGES_C, HEAT_MARGIN_C, previous)
+
+    private val HEAT_EDGES_C = doubleArrayOf(33.0)
+    private const val HEAT_MARGIN_C = 1.5
+
     const val FROST_LEVEL_MAX = 2
     const val DUST_LEVEL_MAX = 2
     /** Degrees below zero where frost starts and thickens (the value compared is −temperature). */
@@ -210,7 +221,8 @@ object WeatherLevels {
         precipitation = weather.precipitationLevel.coerceIn(PRECIP_LIGHT, PRECIP_HEAVY),
         afterRain = weather.isAfterRainAt(nowMillis),
         frost = weather.frostLevel ?: frostLevel(weather.temperatureCelsius),
-        dust = weather.dustLevel ?: weather.dustMicrograms?.let { dustLevel(it) } ?: 0
+        dust = weather.dustLevel ?: weather.dustMicrograms?.let { dustLevel(it) } ?: 0,
+        heat = weather.heatLevel ?: heatLevel(weather.temperatureCelsius)
     )
 
     /**

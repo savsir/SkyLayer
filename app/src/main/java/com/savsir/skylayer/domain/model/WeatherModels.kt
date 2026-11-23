@@ -105,7 +105,9 @@ data class WeatherState(
     /** Desert dust near the ground in µg/m³ (Open-Meteo air quality); null when unknown. */
     val dustMicrograms: Double? = null,
     /** Sticky dust haze level ([WeatherLevels.dustLevel]). */
-    val dustLevel: Int? = null
+    val dustLevel: Int? = null,
+    /** Sticky heat shimmer level ([WeatherLevels.heatLevel]). */
+    val heatLevel: Int? = null
 ) {
     /** Within the hour after rain stopped: a few drops are left drying on the glass. */
     fun isAfterRainAt(nowMillis: Long = System.currentTimeMillis()): Boolean {
@@ -276,7 +278,8 @@ data class SkyLayerSnapshot(
                 wind = live.wind,
                 windBlowsRight = live.windBlowsRight,
                 frost = live.frost,
-                dust = live.dust
+                dust = live.dust,
+                heat = live.heat
             ).relevantTo(studioPreviewEffectType)
         } else {
             activeEffectLevels

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -163,6 +164,24 @@ class CssWeatherOverlayRenderer(
     /** Indexed by [StarSpec.tint]: cool blue-white, neutral white, warm yellow. */
     private val starBitmaps = arrayOfNulls<Bitmap>(STAR_TINTS)
     private var moonDiscBitmap: Bitmap? = null
+    /** Effect whose weather light ([WeatherLight]) the frame's wallpaper and subject get. */
+    private var frameWeatherLight: WeatherEffectType = WeatherEffectType.CLEAR_DAY
+    private val weatherBlitPaint = Paint()
+    private val weatherBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var weatherPaintEffect: WeatherEffectType? = null
+    /** [WeatherLight.matrixFor] of [weatherPaintEffect]; null when it leaves the wallpaper as is. */
+    private var weatherMatrix: FloatArray? = null
+    /** Subject cutout paints with weather light and light-phase veil combined, by look. */
+    private val cutoutBlitPaints = HashMap<Int, Paint>()
+    private val cutoutBitmapPaints = HashMap<Int, Paint>()
+    /** Heat shimmer strength of the frame (0 = none) and its time. */
+    private var frameShimmer: Float = 0f
+    private var frameTime: Float = 0f
+    /** The ground strip of the viewport wallpaper the shimmer bends, cut from [heatStripSource]. */
+    private var heatStripBitmap: Bitmap? = null
+    private var heatStripSource: Bitmap? = null
+    private var heatStripTop: Int = 0
+    private val heatMeshVerts = FloatArray((HEAT_MESH_COLS + 1) * (HEAT_MESH_ROWS + 1) * 2)
     /** Frost and dust levels of the frame being drawn (from its EffectLevels). */
     private var frameFrostLevel: Int = 0
     private var frameDustLevel: Int = 0
@@ -349,6 +368,7 @@ class CssWeatherOverlayRenderer(
         val lightPhase = if (usePreviewOverride) snapshot.studioPreviewDaylightPhase else snapshot.activeDaylightPhase
         frameFrostLevel = effectLevels.frost
         frameDustLevel = effectLevels.dust
+        frameWeatherLight = effectType
         wantedMoonPhase = (if (usePreviewOverride) snapshot.studioPreviewMoonPhase else snapshot.activeMoonPhase)
             ?: FULL_MOON
 
@@ -431,7 +451,15 @@ class CssWeatherOverlayRenderer(
         }
         val t = if (autoFadeEnabled) animationTimeSeconds else ((nowNs - startTimeNs) / 1_000_000_000.0).toFloat()
 
-        // 1. Base Wallpaper (untouched by day, tinted by golden hour, twilight and night)
+        // Heat shimmer moves, so it belongs to the effect: it fades in and out with it
+        frameTime = t
+        frameShimmer = if (isEffectActive && isDaylight && effectLevels.heat > 0) {
+            effectAlpha * (0.6f + 0.4f * cfg.intensity)
+        } else {
+            0f
+        }
+
+        // 1. Base Wallpaper (weather light, dust, then the light of the time of day)
         drawBaseWallpaper(canvas, safeW, safeH, isDaylight, lightPhase)
 
         effectFading = autoFadeEnabled && isEffectActive && effectAlpha < 0.999f
@@ -666,12 +694,11 @@ class CssWeatherOverlayRenderer(
     }
 
     private fun drawSubjectCutout(canvas: Canvas, flashStrength: Float, lightPhase: DaylightPhase) {
-        val untinted = lightPhase == DaylightPhase.DAY
         if (!overrideTransformActive) {
             if (vpCutoutOffscreen) return
             val vpCutout = viewportCutoutBitmap
             if (vpCutout != null && !vpCutout.isRecycled) {
-                val blit = if (untinted) fastBlitPaint else lightFastBlitPaints[lightPhase.ordinal]
+                val blit = cutoutPaint(lightPhase, filtered = false)
                 canvas.drawBitmap(dustedCutout(vpCutout) ?: vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
                 if (flashStrength > 0.08f) {
                     prepareFlashCutoutPaint(flashStrength)
@@ -682,7 +709,7 @@ class CssWeatherOverlayRenderer(
         }
         val cutout = rawSubjectCutoutBitmap ?: return
         if (cutout.isRecycled) return
-        canvas.drawBitmap(cutout, cutoutDrawMatrix, if (untinted) bitmapPaint else lightCutoutPaints[lightPhase.ordinal])
+        canvas.drawBitmap(cutout, cutoutDrawMatrix, cutoutPaint(lightPhase, filtered = true))
         if (flashStrength > 0.08f) {
             prepareFlashCutoutPaint(flashStrength)
             canvas.drawBitmap(cutout, cutoutDrawMatrix, flashCutoutPaint)
@@ -711,6 +738,99 @@ class CssWeatherOverlayRenderer(
         }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dustPaint)
     }
+
+    /** Brings [weatherMatrix] and the weather paints up to [frameWeatherLight]; returns the matrix. */
+    private fun updateWeatherPaints(): FloatArray? {
+        val effect = frameWeatherLight
+        if (weatherPaintEffect != effect) {
+            val matrix = WeatherLight.matrixFor(effect)
+            val filter = matrix?.let { ColorMatrixColorFilter(it) }
+            weatherBlitPaint.colorFilter = filter
+            weatherBitmapPaint.colorFilter = filter
+            weatherMatrix = matrix
+            weatherPaintEffect = effect
+        }
+        return weatherMatrix
+    }
+
+    private fun wallpaperBlitPaint(): Paint =
+        if (updateWeatherPaints() == null) fastBlitPaint else weatherBlitPaint
+
+    private fun wallpaperBitmapPaint(): Paint =
+        if (updateWeatherPaints() == null) bitmapPaint else weatherBitmapPaint
+
+    /**
+     * The subject redrawn over the effects gets what the wallpaper behind it got: the weather
+     * light, then the light phase's veil, in one color matrix.
+     */
+    private fun cutoutPaint(lightPhase: DaylightPhase, filtered: Boolean): Paint {
+        val matrix = updateWeatherPaints()
+        if (matrix == null) {
+            return when {
+                lightPhase != DaylightPhase.DAY && filtered -> lightCutoutPaints[lightPhase.ordinal]
+                lightPhase != DaylightPhase.DAY -> lightFastBlitPaints[lightPhase.ordinal]
+                filtered -> bitmapPaint
+                else -> fastBlitPaint
+            }
+        }
+        val key = frameWeatherLight.ordinal * DaylightPhase.entries.size + lightPhase.ordinal
+        val cache = if (filtered) cutoutBitmapPaints else cutoutBlitPaints
+        return cache.getOrPut(key) {
+            val combined = if (lightPhase == DaylightPhase.DAY) matrix else WeatherLight.withVeil(matrix, lightTintColor(lightPhase))
+            val flags = if (filtered) Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG else 0
+            Paint(flags).apply { colorFilter = ColorMatrixColorFilter(combined) }
+        }
+    }
+
+    /**
+     * Heat shimmer: the ground strip of the wallpaper bent by fine, rising waves, drawn over
+     * the plain strip and faded with the effect. Strongest at the bottom, nothing at its top
+     * edge, so it blends in without a seam. Only with the settled viewport bitmap.
+     */
+    private fun drawHeatShimmer(canvas: Canvas, viewport: Bitmap) {
+        val strength = frameShimmer
+        if (strength <= 0.01f) return
+        var strip = heatStripBitmap
+        if (strip == null || strip.isRecycled || heatStripSource !== viewport) {
+            val top = (viewport.height * HEAT_STRIP_TOP).roundToInt().coerceIn(0, viewport.height - 1)
+            // The old bitmap is only dropped, never recycled: the RenderThread may still draw it
+            strip = Bitmap.createBitmap(viewport, 0, top, viewport.width, viewport.height - top)
+            heatStripBitmap = strip
+            heatStripSource = viewport
+            heatStripTop = top
+        }
+        val w = strip.width.toFloat()
+        val h = strip.height.toFloat()
+        val amp = HEAT_AMPLITUDE_DP * density
+        val wavelength = HEAT_WAVELENGTH_DP * density
+        val t = frameTime
+        var i = 0
+        for (row in 0..HEAT_MESH_ROWS) {
+            val yLocal = h * row / HEAT_MESH_ROWS
+            val weight = CloudBitmapBaker.smoothstep(0f, 0.55f, yLocal / h)
+            for (col in 0..HEAT_MESH_COLS) {
+                val x = w * col / HEAT_MESH_COLS
+                // Waves rise (phase moves up the screen) and drift a little sideways
+                val phase = 2f * PI.toFloat() * (yLocal / wavelength + t * HEAT_SPEED) + col * 0.7f
+                val dx = if (col == 0 || col == HEAT_MESH_COLS) 0f else amp * weight * sin(phase)
+                val dy = amp * 0.35f * weight * sin(phase * 0.7f + 1.3f)
+                heatMeshVerts[i++] = x + dx
+                heatMeshVerts[i++] = heatStripTop + yLocal + if (row == 0) 0f else dy
+            }
+        }
+        val paint = weatherBlitPaintFor(strength)
+        canvas.drawBitmapMesh(strip, HEAT_MESH_COLS, HEAT_MESH_ROWS, heatMeshVerts, 0, null, 0, paint)
+        paint.alpha = 255
+    }
+
+    /** A paint with the wallpaper's weather light (if any) at [alpha]; reset its alpha after use. */
+    private fun weatherBlitPaintFor(alpha: Float): Paint {
+        val paint = if (updateWeatherPaints() == null) heatPlainPaint else weatherBitmapPaint
+        paint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        return paint
+    }
+
+    private val heatPlainPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     /**
      * [cutout] with the same dust gradient the wallpaper got in [drawDustHaze] (which runs first
@@ -876,14 +996,15 @@ class CssWeatherOverlayRenderer(
         val tinted = lightPhase != DaylightPhase.DAY
         val vpWp = if (!overrideTransformActive) viewportWallpaperBitmap else null
         if (vpWp != null && !vpWp.isRecycled) {
-            canvas.drawBitmap(vpWp, 0f, 0f, fastBlitPaint)
+            canvas.drawBitmap(vpWp, 0f, 0f, wallpaperBlitPaint())
+            drawHeatShimmer(canvas, vpWp)
             drawDustHaze(canvas, width, height, isDaylight)
             if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
         }
         val wp = rawWallpaperBitmap
         if (wp != null && !wp.isRecycled) {
-            canvas.drawBitmap(wp, wallpaperMatrix, bitmapPaint)
+            canvas.drawBitmap(wp, wallpaperMatrix, wallpaperBitmapPaint())
             drawDustHaze(canvas, width, height, isDaylight)
             if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
@@ -2459,6 +2580,9 @@ class CssWeatherOverlayRenderer(
         moonDiscBitmap = null
         frostBitmap.drop()
         frostBitmap = null
+        heatStripBitmap.drop()
+        heatStripBitmap = null
+        heatStripSource = null
         dustedCutoutBitmap.drop()
         dustedCutoutBitmap = null
         dustedCutoutSource = null
@@ -2510,6 +2634,15 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_SPLASH_BOTTOM = 0.99f
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
+
+        /** Heat shimmer: the strip it bends (from this share of the height down) and its waves. */
+        private const val HEAT_STRIP_TOP = 0.62f
+        private const val HEAT_MESH_COLS = 12
+        private const val HEAT_MESH_ROWS = 30
+        private const val HEAT_AMPLITUDE_DP = 2.2f
+        private const val HEAT_WAVELENGTH_DP = 34f
+        /** Wave cycles per second. */
+        private const val HEAT_SPEED = 0.9f
 
         /** Frost band width per frost level, as a share of the screen width (0 = none). */
         private val FROST_REACH = floatArrayOf(0f, 0.08f, 0.15f)

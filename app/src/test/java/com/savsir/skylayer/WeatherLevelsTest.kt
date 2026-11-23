@@ -204,6 +204,19 @@ class WeatherLevelsTest {
     }
 
     @Test
+    fun `heat shimmer from 33 degrees, only under a sunny sky`() {
+        assertEquals(0, WeatherLevels.heatLevel(32.0))
+        assertEquals(1, WeatherLevels.heatLevel(33.5))
+        assertEquals(1, WeatherLevels.heatLevel(32.0, previous = 1))
+        assertEquals(0, WeatherLevels.heatLevel(31.0, previous = 1))
+        val hot = WeatherState(effectType = WeatherEffectType.CLEAR_DAY, isDaylight = true, temperatureCelsius = 36.0, updatedAtMillis = 1L)
+        assertNotEquals(keyOf(hot), keyOf(hot.copy(temperatureCelsius = 25.0)))
+        // Rain on a hot day has no shimmer, so no split either
+        val hotRain = hot.copy(effectType = WeatherEffectType.RAIN)
+        assertEquals(keyOf(hotRain), keyOf(hotRain.copy(temperatureCelsius = 25.0)))
+    }
+
+    @Test
     fun `states saved before levels existed still get levels`() {
         val legacy = WeatherState(effectType = WeatherEffectType.SNOW, windSpeedKmh = 33.0, updatedAtMillis = 1L)
         val levels = WeatherLevels.effectLevels(legacy)

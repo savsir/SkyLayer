@@ -108,6 +108,7 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_FROST_LEVEL = intPreferencesKey("weather_frost_level")
         val WEATHER_DUST_UG = doublePreferencesKey("weather_dust_ug")
         val WEATHER_DUST_LEVEL = intPreferencesKey("weather_dust_level")
+        val WEATHER_HEAT_LEVEL = intPreferencesKey("weather_heat_level")
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
@@ -166,7 +167,8 @@ class SkyLayerPreferences(private val context: Context) {
                 rainEndedAtMillis = prefs[Keys.WEATHER_RAIN_ENDED_AT],
                 frostLevel = prefs[Keys.WEATHER_FROST_LEVEL],
                 dustMicrograms = prefs[Keys.WEATHER_DUST_UG],
-                dustLevel = prefs[Keys.WEATHER_DUST_LEVEL]
+                dustLevel = prefs[Keys.WEATHER_DUST_LEVEL],
+                heatLevel = prefs[Keys.WEATHER_HEAT_LEVEL]
             ),
             settings = UserSettings(
                 language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
@@ -274,6 +276,7 @@ class SkyLayerPreferences(private val context: Context) {
             prefs.putOrRemove(Keys.WEATHER_FROST_LEVEL, weather.frostLevel)
             prefs.putOrRemove(Keys.WEATHER_DUST_UG, weather.dustMicrograms)
             prefs.putOrRemove(Keys.WEATHER_DUST_LEVEL, weather.dustLevel)
+            prefs.putOrRemove(Keys.WEATHER_HEAT_LEVEL, weather.heatLevel)
         }
     }
 

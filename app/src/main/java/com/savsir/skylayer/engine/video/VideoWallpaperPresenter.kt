@@ -221,7 +221,9 @@ internal class VideoWallpaperPresenter(
                 "${snap.activeIsDaylight}|${snap.activeDaylightPhase}|" +
                 "${CssWeatherOverlayRenderer.lightTintColor(snap.activeDaylightPhase)}|" +
                 // Frost on the glass and dust haze stay on the plain frame between cycles
-                "${snap.activeEffectLevels.frost}|${snap.activeEffectLevels.dust}"
+                "${snap.activeEffectLevels.frost}|${snap.activeEffectLevels.dust}|" +
+                // The weather light (WeatherLight) depends on the effect type
+                "${snap.activeEffectType}"
         }
         if (wantedStillKey != stillKey || stillPixels == null) {
             val built = runCatching { buildStillFrame(snap) }
