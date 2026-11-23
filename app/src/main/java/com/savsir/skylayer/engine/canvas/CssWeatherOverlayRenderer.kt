@@ -2,12 +2,14 @@ package com.savsir.skylayer.engine.canvas
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
@@ -31,6 +33,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -66,6 +69,8 @@ internal data class EffectRenderProfile(
     val rainSlantDeg: Float = 3f,
     /** Water drops sitting on (and now and then running down) the screen glass during rain. */
     val glassDropCount: Int = 0,
+    /** Snowflakes landing on the glass and melting into small beads. */
+    val glassFlakeCount: Int = 0,
     /** Drops left after rain: they only dry up, none run down the glass. */
     val glassDropsDrying: Boolean = false,
     val snowCount: Int = 0,
@@ -157,6 +162,22 @@ class CssWeatherOverlayRenderer(
     private var rainSplashNightBitmap: Bitmap? = null
     /** Irregular bead shapes, see [bakeGlassDropBitmap]. */
     private val glassDropBitmaps = arrayOfNulls<Bitmap>(GLASS_DROP_SHAPES)
+    /** Outline of each bead shape in its texture's coordinates, for the lens inside it. */
+    private val glassDropOutlines = arrayOfNulls<Path>(GLASS_DROP_SHAPES)
+    /** Soft snow clumps that stick to the glass before they melt, in a few shapes. */
+    private val glassFlakeBitmaps = arrayOfNulls<Bitmap>(GLASS_FLAKE_SHAPES)
+    /**
+     * The lens in each bead: the viewport wallpaper through a [BitmapShader], shrunk and turned
+     * upside down like the image a real drop focuses. [lensSource] is the bitmap it reads.
+     */
+    private val lensPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var lensShader: BitmapShader? = null
+    private var lensSource: Bitmap? = null
+    private val lensCanvasMatrix = Matrix()
+    private val lensLocalMatrix = Matrix()
+    private val drawMatrixInverse = Matrix()
+    /** Light phase of the frame, so the lens gets the same light as the scene around it. */
+    private var frameLightPhase: DaylightPhase = DaylightPhase.DAY
     private var snowFlakeDayBitmap: Bitmap? = null
     private var snowFlakeNightBitmap: Bitmap? = null
     private var snowBokehDayBitmap: Bitmap? = null
@@ -393,6 +414,7 @@ class CssWeatherOverlayRenderer(
         val isDaylight = if (usePreviewOverride) snapshot.studioPreviewIsDaylight else snapshot.activeIsDaylight
         val effectLevels = if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
         val lightPhase = if (usePreviewOverride) snapshot.studioPreviewDaylightPhase else snapshot.activeDaylightPhase
+        frameLightPhase = lightPhase
         frameFrostLevel = effectLevels.frost
         frameDustLevel = effectLevels.dust
         frameWeatherLight = effectType
@@ -536,6 +558,7 @@ class CssWeatherOverlayRenderer(
         val snowTotal = (profile.snowCount * particleScale).roundToInt()
         val glassDropTotal = (profile.glassDropCount * particleScale).roundToInt()
         val hailTotal = (profile.hailCount * particleScale).roundToInt()
+        val glassFlakeTotal = (profile.glassFlakeCount * particleScale).roundToInt()
 
         // Stationary celestial sky elements (moon & stars remain fixed without parallax sway)
         if (profile.showMoonAndStars) {
@@ -722,6 +745,17 @@ class CssWeatherOverlayRenderer(
                 alphaScale = effectAlpha * rainFlashBoost.coerceAtMost(1.3f),
                 isDaylight = isDaylight,
                 drying = profile.glassDropsDrying
+            )
+        }
+        if (glassFlakeTotal > 0) {
+            drawGlassFlakes(
+                canvas = canvas,
+                width = safeW,
+                height = safeH,
+                t = t,
+                count = glassFlakeTotal,
+                alphaScale = effectAlpha,
+                isDaylight = isDaylight
             )
         }
         // 6. Snow piled at the bottom of the glass, then frost over everything; both fade in and
@@ -1563,7 +1597,8 @@ class CssWeatherOverlayRenderer(
             val sizePx = drop.sizeDp * density * (0.8f + 0.4f * pseudoRand(seed, 547)) *
                 (if (drying) DRYING_DROP_SIZE else 1f)
             val runs = !drying && pseudoRand(seed, 563) < drop.runChance
-            val bmp = glassDropBitmaps[(pseudoRand(seed, 577) * GLASS_DROP_SHAPES).toInt().coerceIn(0, GLASS_DROP_SHAPES - 1)]
+            val shape = (pseudoRand(seed, 577) * GLASS_DROP_SHAPES).toInt().coerceIn(0, GLASS_DROP_SHAPES - 1)
+            val bmp = glassDropBitmaps[shape]
             if (bmp == null || bmp.isRecycled) continue
             // Every life gets its own proportions and may be mirrored (the light stays below)
             val aspectX = drop.aspectX * (0.85f + 0.30f * pseudoRand(seed, 587))
@@ -1598,17 +1633,174 @@ class CssWeatherOverlayRenderer(
             val halfW = sizePx * 0.5f * scale * aspectX
             val halfH = sizePx * 0.5f * scale * aspectY * stretchY
             if (y - halfH > height || x + halfW < 0f || x - halfW > width) continue
-            drawMatrix.setScale(
-                (if (mirror) -2f else 2f) * halfW / bmp.width,
-                2f * halfH / bmp.height,
-                bmp.width * 0.5f,
-                bmp.height * 0.5f
-            )
-            drawMatrix.postTranslate(x - bmp.width * 0.5f, y - bmp.height * 0.5f)
-            particlePaint.alpha = alpha
-            canvas.drawBitmap(bmp, drawMatrix, particlePaint)
+            drawGlassBead(canvas, shape, x, y, halfW, halfH, mirror, alpha)
         }
         particlePaint.alpha = 255
+    }
+
+    /**
+     * One bead of water on the glass at ([x], [y]): first the lens (the scene behind it, shrunk
+     * and upside down), then the bead texture (body, darker upper edge, glint) over it.
+     */
+    private fun drawGlassBead(
+        canvas: Canvas,
+        shape: Int,
+        x: Float,
+        y: Float,
+        halfW: Float,
+        halfH: Float,
+        mirror: Boolean,
+        alpha: Int
+    ) {
+        val bmp = glassDropBitmaps[shape] ?: return
+        if (bmp.isRecycled) return
+        drawMatrix.setScale(
+            (if (mirror) -2f else 2f) * halfW / bmp.width,
+            2f * halfH / bmp.height,
+            bmp.width * 0.5f,
+            bmp.height * 0.5f
+        )
+        drawMatrix.postTranslate(x - bmp.width * 0.5f, y - bmp.height * 0.5f)
+        drawLens(canvas, shape, x, y, halfH, alpha)
+        particlePaint.alpha = alpha
+        canvas.drawBitmap(bmp, drawMatrix, particlePaint)
+    }
+
+    /**
+     * The image inside a bead, drawn through its outline with [drawMatrix] (set for the bead).
+     * A drop is a tiny lens: it shows a wide patch of the scene a little above it, shrunk by
+     * [LENS_FIELD] and turned upside down. Read from the viewport wallpaper, with the light the
+     * subject gets (weather light and light-phase veil), so it matches the scene around it.
+     * Skipped without a settled viewport bitmap (during a pinch, or without a wallpaper).
+     */
+    private fun drawLens(canvas: Canvas, shape: Int, x: Float, y: Float, halfH: Float, alpha: Int) {
+        val outline = glassDropOutlines[shape] ?: return
+        if (overrideTransformActive) return
+        val viewport = viewportWallpaperBitmap?.takeUnless { it.isRecycled } ?: return
+        if (lensSource !== viewport) {
+            lensShader = BitmapShader(viewport, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            lensSource = viewport
+        }
+        val shader = lensShader ?: return
+        if (!drawMatrix.invert(drawMatrixInverse)) return
+        // Wallpaper point -> screen: around the looked-at spot, shrunk and inverted onto the bead
+        lensCanvasMatrix.setTranslate(-x, -(y - halfH * LENS_LOOK_UP))
+        lensCanvasMatrix.postScale(-1f / LENS_FIELD, -1f / LENS_FIELD)
+        lensCanvasMatrix.postTranslate(x, y)
+        // The outline is drawn in the bead texture's coordinates, so is the shader
+        lensLocalMatrix.set(lensCanvasMatrix)
+        lensLocalMatrix.postConcat(drawMatrixInverse)
+        shader.setLocalMatrix(lensLocalMatrix)
+        lensPaint.shader = shader
+        lensPaint.colorFilter = cutoutPaint(frameLightPhase, filtered = true).colorFilter
+        lensPaint.alpha = (alpha * LENS_OPACITY).roundToInt().coerceIn(0, 255)
+        canvas.save()
+        canvas.concat(drawMatrix)
+        canvas.drawPath(outline, lensPaint)
+        canvas.restore()
+    }
+
+    /**
+     * Snowflakes landing on the glass: each one sticks as a soft, fluffy clump of snow, sits for
+     * a while, then melts from its thin edges inwards into a little bead that dries up. Uses the bead timings of
+     * [GLASS_DROPS] with their own lanes.
+     */
+    private fun drawGlassFlakes(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        t: Float,
+        count: Int,
+        alphaScale: Float,
+        isDaylight: Boolean
+    ) {
+        if (count <= 0) return
+        val nightScale = if (isDaylight) 1f else 0.78f
+        val endIndex = count.coerceAtMost(GLASS_DROPS.size)
+        for (i in 0 until endIndex) {
+            val spec = GLASS_DROPS[i]
+            val cycles = t / (spec.lifeSec * 1.15f) + spec.phase * 0.73f
+            val life = floor(cycles)
+            val p = cycles - life
+            val seed = i * 389 + life.toInt() * 7333
+            val x = width * (0.03f + 0.94f * pseudoRand(seed, 811))
+            val y = height * (0.03f + 0.92f * pseudoRand(seed, 823))
+            val sizePx = (GLASS_FLAKE_MIN_DP + GLASS_FLAKE_RANGE_DP * pseudoRand(seed, 829)) * density
+            val clump = glassFlakeBitmaps[(pseudoRand(seed, 859) * GLASS_FLAKE_SHAPES).toInt().coerceIn(0, GLASS_FLAKE_SHAPES - 1)]
+            if (clump == null || clump.isRecycled) continue
+
+            val appear = (p / 0.05f).coerceIn(0f, 1f)
+            val melt = CloudBitmapBaker.smoothstep(0.50f, 0.75f, p)
+            val clumpAlpha = (appear * (1f - melt) * alphaScale * nightScale * 255f).roundToInt().coerceIn(0, 255)
+            if (clumpAlpha > 2) {
+                // Lands with a little squash, shrinks as it melts; any rotation, slightly uneven
+                val scale = (0.85f + 0.15f * appear) * (1f - 0.4f * melt) * sizePx / clump.width
+                val stretch = 0.85f + 0.3f * pseudoRand(seed, 863)
+                drawMatrix.setScale(scale * stretch, scale / stretch, clump.width * 0.5f, clump.height * 0.5f)
+                drawMatrix.postRotate(pseudoRand(seed, 839) * 360f, clump.width * 0.5f, clump.height * 0.5f)
+                drawMatrix.postTranslate(x - clump.width * 0.5f, y - clump.height * 0.5f)
+                particlePaint.alpha = clumpAlpha
+                canvas.drawBitmap(clump, drawMatrix, particlePaint)
+            }
+            // The melt water: a small bead growing as the clump goes, drying up at the end
+            val dry = 1f - CloudBitmapBaker.smoothstep(0.86f, 1f, p)
+            val beadAlpha = (melt * dry * 0.85f * alphaScale * nightScale * 255f).roundToInt().coerceIn(0, 255)
+            if (beadAlpha > 2) {
+                val shape = (pseudoRand(seed, 853) * GLASS_DROP_SHAPES).toInt().coerceIn(0, GLASS_DROP_SHAPES - 1)
+                val r = sizePx * 0.18f * (0.6f + 0.4f * melt)
+                drawGlassBead(canvas, shape, x, y, r, r * 1.05f, mirror = false, alpha = beadAlpha)
+            }
+        }
+        particlePaint.alpha = 255
+    }
+
+    /**
+     * A wet snow clump stuck to the glass, as real flakes look up close: several soft lobes
+     * clumped together, a dense white middle and thin, fibrous, see-through edges, a little
+     * shadowed on its lower side. [shape] seeds the lobes.
+     */
+    private fun bakeGlassFlakeBitmap(shape: Int): Bitmap {
+        val size = 64
+        val lobes = 5 + (pseudoRand(shape, 901) * 4f).toInt()
+        val lx = FloatArray(lobes)
+        val ly = FloatArray(lobes)
+        val lr = FloatArray(lobes)
+        for (k in 0 until lobes) {
+            val ang = pseudoRand(shape * 17 + k, 907) * 6.2831855f
+            // Kept within the middle of the texture, so the soft edges fade out before its border
+            val dist = if (k == 0) 0f else 0.06f + 0.10f * pseudoRand(shape * 17 + k, 911)
+            lx[k] = 0.5f + cos(ang) * dist
+            ly[k] = 0.5f + sin(ang) * dist
+            lr[k] = if (k == 0) 0.15f else 0.07f + 0.06f * pseudoRand(shape * 17 + k, 919)
+        }
+        val pixels = IntArray(size * size)
+        for (y in 0 until size) {
+            val ny = (y + 0.5f) / size
+            for (x in 0 until size) {
+                val nx = (x + 0.5f) / size
+                var dens = 0f
+                for (k in 0 until lobes) {
+                    val dx = (nx - lx[k]) / lr[k]
+                    val dy = (ny - ly[k]) / lr[k]
+                    dens += exp(-(dx * dx + dy * dy))
+                }
+                // Fibrous edges: fine noise frays the outline and thins it out
+                val fibres = CloudBitmapBaker.fbm2d(nx * 18f + shape * 3.1f, ny * 18f, seed = 929, octaves = 4)
+                val body = dens * (0.75f + 0.5f * fibres)
+                val a = CloudBitmapBaker.smoothstep(0.30f, 0.95f, body)
+                if (a <= 0.01f) continue
+                // Dense middle nearly opaque and white, thin parts see-through and cooler
+                val core = CloudBitmapBaker.smoothstep(0.8f, 1.6f, body)
+                val shadow = CloudBitmapBaker.smoothstep(0.45f, 0.85f, ny) * 0.10f
+                val lum = (0.90f + 0.10f * core - shadow).coerceIn(0f, 1f)
+                val r = (244f * lum).roundToInt().coerceIn(0, 255)
+                val g = (248f * lum).roundToInt().coerceIn(0, 255)
+                val b = (255f * (lum * 0.97f + 0.03f)).roundToInt().coerceIn(0, 255)
+                val alpha = a * (0.55f + 0.40f * core)
+                pixels[y * size + x] = Color.argb((alpha * 255f).roundToInt().coerceIn(0, 255), r, g, b)
+            }
+        }
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
     }
 
     /**
@@ -1971,9 +2163,10 @@ class CssWeatherOverlayRenderer(
             prepareTexture(if (isDaylight) rainNeedleDayBitmap else rainNeedleNightBitmap)
             prepareTexture(if (isDaylight) rainSplashDayBitmap else rainSplashNightBitmap)
         }
-        if (profile.glassDropCount > 0) {
+        if (profile.glassDropCount > 0 || profile.glassFlakeCount > 0) {
             glassDropBitmaps.forEach(::prepareTexture)
         }
+        if (profile.glassFlakeCount > 0) glassFlakeBitmaps.forEach(::prepareTexture)
         if (profile.snowCount > 0 || profile.hailCount > 0) {
             prepareTexture(if (isDaylight) snowFlakeDayBitmap else snowFlakeNightBitmap)
             prepareTexture(if (isDaylight) snowBokehDayBitmap else snowBokehNightBitmap)
@@ -2043,6 +2236,14 @@ class CssWeatherOverlayRenderer(
         for (shape in 0 until GLASS_DROP_SHAPES) {
             if (glassDropBitmaps[shape]?.isRecycled != false) {
                 glassDropBitmaps[shape] = bakeGlassDropBitmap(shape)
+            }
+            if (glassDropOutlines[shape] == null) {
+                glassDropOutlines[shape] = dropOutline(shape, GLASS_DROP_TEXTURE_PX)
+            }
+        }
+        for (shape in 0 until GLASS_FLAKE_SHAPES) {
+            if (glassFlakeBitmaps[shape]?.isRecycled != false) {
+                glassFlakeBitmaps[shape] = bakeGlassFlakeBitmap(shape)
             }
         }
 
@@ -2252,20 +2453,13 @@ class CssWeatherOverlayRenderer(
     }
 
     /**
-     * A bead of water on the screen glass, drawn with ordinary blending. [shape] seeds an
-     * irregular outline (real beads are never round: some lean, some sag into a teardrop, some
-     * have merged from two). Inside: a faint cool body that is denser towards its rim, a darker
-     * upper edge, a soft glow low inside the bead where it focuses the sky (a drop works as a
-     * lens and flips the light behind it) and a small specular glint.
+     * Outline of bead [shape] in the coordinates of its [size]-px texture: a circle bent by a
+     * few low-frequency waves, heavier towards the bottom. Shared by the texture and the lens.
      */
-    private fun bakeGlassDropBitmap(shape: Int): Bitmap {
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
+    private fun dropOutline(shape: Int, size: Int): Path {
         val cx = size * 0.5f
         val cy = size * 0.5f
         val rad = size * 0.5f - 4f
-
         // Outline: a circle bent by a few low-frequency waves, heavier towards the bottom
         val a2 = 0.05f + 0.07f * pseudoRand(shape, 701)
         val a3 = 0.03f + 0.06f * pseudoRand(shape, 709)
@@ -2274,7 +2468,7 @@ class CssWeatherOverlayRenderer(
         val p3 = pseudoRand(shape, 733) * 6.283f
         val p4 = pseudoRand(shape, 739) * 6.283f
         val sag = 0.04f + 0.12f * pseudoRand(shape, 743)
-        val outline = android.graphics.Path()
+        val outline = Path()
         val steps = 48
         for (k in 0..steps) {
             val ang = k * 6.2831855f / steps
@@ -2295,6 +2489,25 @@ class CssWeatherOverlayRenderer(
             max(cy - bounds.top, bounds.bottom - cy)
         )).coerceAtMost(1f)
         outline.transform(Matrix().apply { setScale(fit, fit, cx, cy) })
+        return outline
+    }
+
+    /**
+     * A bead of water on the screen glass, drawn with ordinary blending. [shape] seeds an
+     * irregular outline (real beads are never round: some lean, some sag into a teardrop, some
+     * have merged from two). Inside: a faint cool body that is denser towards its rim, a darker
+     * upper edge, a soft glow low inside the bead where it focuses the sky (a drop works as a
+     * lens and flips the light behind it) and a small specular glint.
+     */
+    private fun bakeGlassDropBitmap(shape: Int): Bitmap {
+        val size = GLASS_DROP_TEXTURE_PX
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cx = size * 0.5f
+        val cy = size * 0.5f
+        val rad = size * 0.5f - 4f
+
+        val outline = dropOutline(shape, size)
 
         // Soft contact shadow just below the bead
         c.save()
@@ -2733,6 +2946,12 @@ class CssWeatherOverlayRenderer(
         moonDiscBitmap = null
         frostBitmap.drop()
         frostBitmap = null
+        glassFlakeBitmaps.forEachIndexed { i, bmp ->
+            bmp.drop()
+            glassFlakeBitmaps[i] = null
+        }
+        lensShader = null
+        lensSource = null
         snowPileBitmap.drop()
         snowPileBitmap = null
         heatStripBitmap.drop()
@@ -2789,6 +3008,22 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_SPLASH_BOTTOM = 0.99f
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
+
+        /**
+         * Snow clumps on the glass: shapes and texture size range. The clump fills about the
+         * middle 60% of its texture, so these draw clumps of roughly 10-20 dp.
+         */
+        private const val GLASS_FLAKE_SHAPES = 5
+        private const val GLASS_FLAKE_MIN_DP = 16f
+        private const val GLASS_FLAKE_RANGE_DP = 17f
+
+        /** Size of the bead textures (and of their outlines' coordinates). */
+        private const val GLASS_DROP_TEXTURE_PX = 64
+        /** A bead shows a patch of the scene this many times its own size, upside down. */
+        private const val LENS_FIELD = 3.2f
+        /** The patch is centred this many bead half-heights above the bead. */
+        private const val LENS_LOOK_UP = 1.2f
+        private const val LENS_OPACITY = 0.92f
 
         /** Where the moon is drawn (see drawMoonAndStarsLayer). */
         private const val MOON_X_DP = 46f
@@ -3370,7 +3605,8 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.04f, opacity = 0.68f, flipHorizontal = true, heightFraction = 0.30f)
                     ),
                     snowCount = scaledCount((90 + 60 * safeIntensity).coerceIn(90f, MAX_SNOW_FLAKES.toFloat()), countScale, MAX_SNOW_FLAKES),
-                    snowWindFrac = windSign * SNOW_DRIFT_FRAC[windLevel]
+                    snowWindFrac = windSign * SNOW_DRIFT_FRAC[windLevel],
+                    glassFlakeCount = scaledCount(10 + 8 * safeIntensity, countScale, MAX_GLASS_DROPS)
                 )
                 WeatherEffectType.SLEET -> EffectRenderProfile(
                     // Wet, grey sky between rain and snow

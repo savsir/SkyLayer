@@ -109,6 +109,9 @@ class CssWeatherOverlayTest {
         assertTrue(snow.snowCount in 90..CssWeatherOverlayRenderer.MAX_SNOW_FLAKES)
         assertTrue(abs(snow.snowWindFrac) in 0f..0.30f)
         assertEquals(2, snow.cloudLayers.size)
+        // Snowflakes land on the glass and melt; rain has none
+        assertTrue(snow.glassFlakeCount in 1..CssWeatherOverlayRenderer.MAX_GLASS_DROPS)
+        assertEquals(0, rain.glassFlakeCount)
 
         // Sleet draws rain and snow together, each sparser than on its own
         val sleet = CssWeatherOverlayRenderer.profileFor(
