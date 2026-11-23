@@ -74,6 +74,8 @@ internal class VideoWallpaperPresenter(
 
     private var writer: ImageWriter? = null
     private var player: MediaPlayer? = null
+    /** Clip position to continue from after the decoder had to be reattached mid-cycle. */
+    private var resumeAtMs: Long? = null
 
     private var bakeFailures = 0
     private var bakeHoldUntilMs = 0L
@@ -92,6 +94,17 @@ internal class VideoWallpaperPresenter(
 
     fun onSurfaceChanged(surfaceHolder: SurfaceHolder, w: Int, h: Int) {
         handler.post {
+            val sameSurface = surfaceHolder === holder && w == width && h == height &&
+                surfaceHolder.surface?.isValid == true
+            if (sameSurface) {
+                // Some devices report an unchanged surface while unlocking; restarting the decoder
+                // there would freeze the clip for a moment and then jump the clouds ahead.
+                if (player == null) stillPosted = false
+                evaluate()
+                return@post
+            }
+            // Pick the clip up again where it is now, not where the wall clock says it should be
+            resumeAtMs = currentPlaybackPositionMs()
             releasePlayer()
             closeWriter()
             holder = surfaceHolder
@@ -164,6 +177,7 @@ internal class VideoWallpaperPresenter(
             cycleActive = true
             cycleStartMs = now
             waitingForClip = false
+            resumeAtMs = null
             releasePlayer()
             evaluate()
         }
@@ -222,6 +236,7 @@ internal class VideoWallpaperPresenter(
         if (key != clipKey) {
             clipKey = key
             clip = clipStore.cached(key)
+            resumeAtMs = null
             if (player != null) endPlayback()
             handler.removeCallbacks(prebakeRunnable)
             if (clip == null) {
@@ -262,6 +277,7 @@ internal class VideoWallpaperPresenter(
         }
         val wantPlayback = visible && playable
         if (!wantPlayback) {
+            resumeAtMs = null
             if (player != null) endPlayback() else ensureStill()
             return
         }
@@ -278,6 +294,13 @@ internal class VideoWallpaperPresenter(
         if (waitingForClip) {
             waitingForClip = false
             cycleStartMs = now - EffectClipBaker.LEAD_IN_MS
+        }
+
+        val resumeMs = resumeAtMs
+        resumeAtMs = null
+        if (resumeMs != null) {
+            startPlayer(file, resumeMs)
+            return
         }
 
         // The clip starts LEAD_IN_MS into the cycle (the renderer's quiet start delay)
@@ -442,7 +465,22 @@ internal class VideoWallpaperPresenter(
 
     private fun beginPlayback(mp: MediaPlayer, surface: Surface) {
         setFrameRate(surface, playbackFrameRate())
-        runCatching { mp.start() }.onFailure { onPlayerFailure("start failed") }
+        runCatching { mp.start() }
+            .onSuccess {
+                // Follow the clip as it actually plays (start-up latency, a decoder held back
+                // while the wallpaper was hidden), so a later rejoin seeks to what is on screen
+                runCatching { mp.currentPosition.toLong() }.getOrNull()?.let { position ->
+                    cycleStartMs = SystemClock.elapsedRealtime() - EffectClipBaker.LEAD_IN_MS - position
+                }
+            }
+            .onFailure { onPlayerFailure("start failed") }
+    }
+
+    /** Where the running clip is, or null when nothing is playing yet. */
+    private fun currentPlaybackPositionMs(): Long? {
+        val mp = player ?: return null
+        if (!cycleActive) return null
+        return runCatching { if (mp.isPlaying) mp.currentPosition.toLong() else null }.getOrNull()
     }
 
     private fun playbackFrameRate(): Float =
