@@ -195,6 +195,28 @@ class CssWeatherOverlayRenderer(
     private var heatStripSource: Bitmap? = null
     private var heatStripTop: Int = 0
     private val heatMeshVerts = FloatArray((HEAT_MESH_COLS + 1) * (HEAT_MESH_ROWS + 1) * 2)
+    /** Moonlight on the cloud edges facing the moon (0 = none): partly cloudy, moonlit nights. */
+    private var frameSilverLining: Float = 0f
+    private val silverTintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = PorterDuffColorFilter(Color.rgb(222, 230, 248), PorterDuff.Mode.SRC_IN)
+    }
+    private val silverCutPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    }
+    private val silverMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    }
+    private val silverLayerPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN) }
+    /** Radial mask around (0, 0); moved onto the moon with [silverMaskMatrix]. */
+    private var silverMaskShader: Shader? = null
+    private var silverMaskDensity: Float = 0f
+    private val silverMaskMatrix = Matrix()
+    /** Snow piled at the bottom of the glass, 0 none … 3 (from the snowfall's intensity). */
+    private var frameSnowPile: Int = 0
+    private var snowPileBitmap: Bitmap? = null
+    private var snowPileLevel: Int = 0
+    private var snowPileAspect: Float = 0f
+    private val snowPilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     /** Frost and dust levels of the frame being drawn (from its EffectLevels). */
     private var frameFrostLevel: Int = 0
     private var frameDustLevel: Int = 0
@@ -460,6 +482,13 @@ class CssWeatherOverlayRenderer(
         // does the weather light
         frameWeatherLightStep = if (isEffectActive) (effectAlpha * WEATHER_LIGHT_STEPS).roundToInt() else 0
         frameTime = t
+        val moon = wantedMoonPhase
+        frameSilverLining = if (effectType == WeatherEffectType.PARTLY_CLOUDY && !isDaylight) {
+            moon.illumination
+        } else {
+            0f
+        }
+        frameSnowPile = if (effectType == WeatherEffectType.SNOW) effectLevels.precipitation + 1 else 0
         frameShimmer = if (isEffectActive && isDaylight && effectLevels.heat > 0) {
             effectAlpha * (0.6f + 0.4f * cfg.intensity)
         } else {
@@ -695,7 +724,9 @@ class CssWeatherOverlayRenderer(
                 drying = profile.glassDropsDrying
             )
         }
-        // 6. Frost on the glass: over everything, fading in and out with the effect
+        // 6. Snow piled at the bottom of the glass, then frost over everything; both fade in and
+        // out with the effect
+        drawSnowPile(canvas, safeW, safeH, isDaylight)
         drawFrost(canvas, safeW, safeH, isDaylight)
         return true
     }
@@ -886,6 +917,102 @@ class CssWeatherOverlayRenderer(
         dustedCutoutSource = cutout
         dustedCutoutKey = dustShaderKey
         return dusted
+    }
+
+    /**
+     * Moonlight catching the edges of a cloud that face the moon: in an offscreen layer the
+     * cloud is drawn in silver, then cut by a copy of itself shifted away from the moon (what
+     * remains is the rim facing it), then masked to the moon's surroundings and screened on.
+     */
+    private fun drawSilverLining(canvas: Canvas, bmp: Bitmap, layer: CloudLayerSpec, alphaScale: Float) {
+        // A flipped layer is drawn on a mirrored canvas: find the moon in those coordinates
+        val moonX = if (layer.flipHorizontal) drawRect.centerX() * 2f - MOON_X_DP * density else MOON_X_DP * density
+        val moonY = MOON_Y_DP * density
+        val radius = SILVER_REACH_DP * density
+        if (silverMaskShader == null || silverMaskDensity != density) {
+            silverMaskShader = RadialGradient(
+                0f, 0f, radius,
+                intArrayOf(Color.WHITE, Color.argb(150, 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            silverMaskDensity = density
+        }
+        val alpha = (255f * frameSilverLining * layer.opacity * alphaScale * SILVER_STRENGTH).roundToInt().coerceIn(0, 255)
+        if (alpha <= 4) return
+        silverLayerPaint.alpha = alpha
+        val saved = canvas.saveLayer(moonX - radius, moonY - radius, moonX + radius, moonY + radius, silverLayerPaint)
+        // drawRect holds the cloud's rect; a flipped layer is already flipped on the canvas
+        canvas.drawBitmap(bmp, null, drawRect, silverTintPaint)
+        // The moon is up and to the left of the clouds: shift the cut copy down and right on the
+        // screen (left on a mirrored canvas)
+        val shift = SILVER_RIM_DP * density
+        val dx = if (layer.flipHorizontal) -shift * 0.7f else shift * 0.7f
+        canvas.save()
+        canvas.translate(dx, shift * 0.7f)
+        canvas.drawBitmap(bmp, null, drawRect, silverCutPaint)
+        canvas.restore()
+        val mask = silverMaskShader ?: return canvas.restoreToCount(saved)
+        silverMaskMatrix.setTranslate(moonX, moonY)
+        mask.setLocalMatrix(silverMaskMatrix)
+        silverMaskPaint.shader = mask
+        canvas.drawRect(moonX - radius, moonY - radius, moonX + radius, moonY + radius, silverMaskPaint)
+        silverMaskPaint.shader = null
+        canvas.restoreToCount(saved)
+    }
+
+    /**
+     * Snow piled at the bottom of the glass: a soft drift with a lumpy top edge, higher in the
+     * corners, bright at its crest and a little shadowed below. Thicker in heavier snowfall.
+     */
+    private fun drawSnowPile(canvas: Canvas, width: Int, height: Int, isDaylight: Boolean) {
+        val level = frameSnowPile.coerceIn(0, SNOW_PILE_REACH.size - 1)
+        if (level == 0) return
+        val alpha = (if (isDaylight) 255f else SNOW_PILE_NIGHT_ALPHA) * frameOverlayStrength
+        if (alpha < 1f) return
+        val aspect = height / width.coerceAtLeast(1).toFloat()
+        var bmp = snowPileBitmap
+        if (bmp == null || bmp.isRecycled || snowPileLevel != level || abs(snowPileAspect - aspect) > 0.01f) {
+            bmp = bakeSnowPileBitmap(level)
+            snowPileBitmap = bmp
+            snowPileLevel = level
+            snowPileAspect = aspect
+        }
+        // The texture covers a strip at the bottom, as tall as the highest drift can get
+        val stripPx = (width * SNOW_PILE_REACH[level] * SNOW_PILE_STRIP).roundToInt().coerceAtLeast(1)
+        frostRect.set(0, height - stripPx, width, height)
+        snowPilePaint.alpha = alpha.roundToInt().coerceIn(0, 255)
+        canvas.drawBitmap(bmp, null, frostRect, snowPilePaint)
+    }
+
+    private fun bakeSnowPileBitmap(level: Int): Bitmap {
+        val w = SNOW_PILE_TEXTURE_WIDTH
+        val reach = SNOW_PILE_REACH[level]
+        val stripUnits = reach * SNOW_PILE_STRIP
+        val h = (w * stripUnits).roundToInt().coerceAtLeast(2)
+        val pixels = IntArray(w * h)
+        for (x in 0 until w) {
+            val nx = x / w.toFloat()
+            val corner = max(CloudBitmapBaker.smoothstep(0.22f, 0f, nx), CloudBitmapBaker.smoothstep(0.78f, 1f, nx))
+            val drift = reach * (0.55f + 0.7f * CloudBitmapBaker.fbm2d(nx * 3.2f, 0.37f, seed = 503, octaves = 4)) +
+                reach * 0.9f * corner * corner
+            for (y in 0 until h) {
+                // Height above the bottom of the screen, in screen-width units
+                val up = (h - 1 - y) / h.toFloat() * stripUnits
+                val soft = drift * 0.12f + 0.004f
+                val cover = 1f - CloudBitmapBaker.smoothstep(drift - soft, drift + soft, up)
+                if (cover <= 0.01f) continue
+                // Bright crest, a slightly shadowed, cooler body below it
+                val depth = ((drift - up) / drift.coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+                val grain = 0.94f + 0.06f * CloudBitmapBaker.fbm2d(nx * 26f, up * 26f, seed = 521, octaves = 3)
+                val lum = (1f - 0.12f * CloudBitmapBaker.smoothstep(0.08f, 0.9f, depth)) * grain
+                val r = (246f * lum).roundToInt().coerceIn(0, 255)
+                val g = (249f * lum).roundToInt().coerceIn(0, 255)
+                val b = (255f * (lum * 0.96f + 0.04f)).roundToInt().coerceIn(0, 255)
+                pixels[y * w + x] = Color.argb((cover * SNOW_PILE_MAX_ALPHA * 255f).roundToInt(), r, g, b)
+            }
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /** Frost creeping in from the edges and corners of the glass when it freezes. */
@@ -1143,8 +1270,8 @@ class CssWeatherOverlayRenderer(
         showShootingStars: Boolean
     ) {
         if (strength <= 0.005f) return
-        val moonX = 46f * density
-        val moonY = 54f * density
+        val moonX = MOON_X_DP * density
+        val moonY = MOON_Y_DP * density
         ensureMoonDisc()
         // A thin moon barely lights the sky: less glow, and the stars around it stay visible
         val moonLight = wantedMoonPhase.illumination
@@ -1291,6 +1418,7 @@ class CssWeatherOverlayRenderer(
                 canvas.scale(-1f, 1f, drawRect.centerX(), drawRect.centerY())
             }
             canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
+            if (frameSilverLining > 0.02f) drawSilverLining(canvas, bmp, layer, alphaScale)
             if (flashAlpha > 4) {
                 // The cloud's own shape in flash white, screened on top: it glows where it is
                 // dense while its edges stay soft
@@ -1998,8 +2126,8 @@ class CssWeatherOverlayRenderer(
             Shader.TileMode.CLAMP
         )
 
-        val moonX = 46f * density
-        val moonY = 54f * density
+        val moonX = MOON_X_DP * density
+        val moonY = MOON_Y_DP * density
         // Moonlight scattered by the air: a wide, faint, cool glow...
         moonGlowOuterShader = RadialGradient(
             moonX, moonY, MOON_GLOW_RADIUS_DP * density,
@@ -2605,6 +2733,8 @@ class CssWeatherOverlayRenderer(
         moonDiscBitmap = null
         frostBitmap.drop()
         frostBitmap = null
+        snowPileBitmap.drop()
+        snowPileBitmap = null
         heatStripBitmap.drop()
         heatStripBitmap = null
         heatStripSource = null
@@ -2659,6 +2789,21 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_SPLASH_BOTTOM = 0.99f
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
+
+        /** Where the moon is drawn (see drawMoonAndStarsLayer). */
+        private const val MOON_X_DP = 46f
+        private const val MOON_Y_DP = 54f
+        /** Silver lining: how far from the moon it reaches, how wide the rim is, how bright. */
+        private const val SILVER_REACH_DP = 240f
+        private const val SILVER_RIM_DP = 6f
+        private const val SILVER_STRENGTH = 0.9f
+        /** Snow on the glass: drift height per level (screen-width units), strip, look. */
+        private val SNOW_PILE_REACH = floatArrayOf(0f, 0.035f, 0.055f, 0.085f)
+        /** The strip is this many times the drift height, room for the corners and the lumps. */
+        private const val SNOW_PILE_STRIP = 2.2f
+        private const val SNOW_PILE_TEXTURE_WIDTH = 360
+        private const val SNOW_PILE_MAX_ALPHA = 0.93f
+        private const val SNOW_PILE_NIGHT_ALPHA = 190f
 
         /** Steps of the weather light's fade (see frameWeatherLightStep). */
         private const val WEATHER_LIGHT_STEPS = 24
