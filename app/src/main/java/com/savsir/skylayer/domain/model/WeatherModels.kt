@@ -94,8 +94,20 @@ data class WeatherState(
     /** Sticky levels filled by [WeatherLevels.settle]; null in states saved before they existed. */
     val windLevel: Int? = null,
     val windBlowsRight: Boolean? = null,
-    val cloudLevel: Int? = null
+    val cloudLevel: Int? = null,
+    /** Sync that first saw the last rain stopped; null while it rains or long after. */
+    val rainEndedAtMillis: Long? = null
 ) {
+    /** Within the hour after rain stopped: a few drops are left drying on the glass. */
+    fun isAfterRainAt(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val ended = rainEndedAtMillis ?: return false
+        return nowMillis - ended in 0L until WeatherLevels.AFTER_RAIN_MS
+    }
+
+    /** When the drops left after rain are gone, or null when there are none to wait for. */
+    fun afterRainEndsAt(nowMillis: Long = System.currentTimeMillis()): Long? =
+        rainEndedAtMillis?.plus(WeatherLevels.AFTER_RAIN_MS)?.takeIf { it > nowMillis }
+
     fun isDaylightAt(nowMillis: Long = System.currentTimeMillis()): Boolean {
         val sunrise = sunriseEpochMillis
         val sunset = sunsetEpochMillis

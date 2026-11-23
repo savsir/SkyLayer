@@ -64,6 +64,8 @@ internal data class EffectRenderProfile(
     val rainSlantDeg: Float = 3f,
     /** Water drops sitting on (and now and then running down) the screen glass during rain. */
     val glassDropCount: Int = 0,
+    /** Drops left after rain: they only dry up, none run down the glass. */
+    val glassDropsDrying: Boolean = false,
     val snowCount: Int = 0,
     /** How far wind carries snow sideways over one fall, as a fraction of the screen width. */
     val snowWindFrac: Float = 0f,
@@ -529,6 +531,22 @@ class CssWeatherOverlayRenderer(
                 isDaylight = isDaylight
             )
         }
+
+        // With depth separation the subject stands in the fog: the haze and the upper (far) banks
+        // lie behind it, only the ground banks and a thin haze pass in front (step 4)
+        val fogAlpha = effectAlpha * (0.50f + 0.50f * cfg.intensity)
+        if (profile.fogBandCount > 0 && useDepthCutout) {
+            drawFogLayers(
+                canvas = canvas,
+                width = safeW,
+                height = safeH,
+                t = t,
+                bands = 0 until FOG_FAR_BANDS,
+                hazeScale = FOG_FAR_HAZE,
+                alphaScale = fogAlpha,
+                isDaylight = isDaylight
+            )
+        }
         canvas.restore()
 
         // 3. Foreground Subject Cutout (1:1 viewport-cropped bitmap when settled, or matrix-aligned during pinch)
@@ -572,13 +590,15 @@ class CssWeatherOverlayRenderer(
         }
 
         if (profile.fogBandCount > 0) {
+            val bandCount = profile.fogBandCount.coerceAtMost(4)
             drawFogLayers(
                 canvas = canvas,
                 width = safeW,
                 height = safeH,
                 t = t,
-                bandCount = profile.fogBandCount,
-                alphaScale = effectAlpha * (0.50f + 0.50f * cfg.intensity),
+                bands = if (useDepthCutout) FOG_FAR_BANDS until bandCount else 0 until bandCount,
+                hazeScale = if (useDepthCutout) FOG_NEAR_HAZE else 1f,
+                alphaScale = if (useDepthCutout) fogAlpha * FOG_NEAR_ALPHA else fogAlpha,
                 isDaylight = isDaylight
             )
         }
@@ -594,7 +614,8 @@ class CssWeatherOverlayRenderer(
                 t = t,
                 count = glassDropTotal,
                 alphaScale = effectAlpha * rainFlashBoost.coerceAtMost(1.3f),
-                isDaylight = isDaylight
+                isDaylight = isDaylight,
+                drying = profile.glassDropsDrying
             )
         }
         return true
@@ -1038,10 +1059,11 @@ class CssWeatherOverlayRenderer(
         t: Float,
         count: Int,
         alphaScale: Float,
-        isDaylight: Boolean
+        isDaylight: Boolean,
+        drying: Boolean = false
     ) {
         if (count <= 0) return
-        val nightScale = if (isDaylight) 1f else 0.78f
+        val nightScale = (if (isDaylight) 1f else 0.78f) * (if (drying) DRYING_DROP_OPACITY else 1f)
         val endIndex = count.coerceAtMost(GLASS_DROPS.size)
         for (i in 0 until endIndex) {
             val drop = GLASS_DROPS[i]
@@ -1052,8 +1074,9 @@ class CssWeatherOverlayRenderer(
 
             val baseX = width * (0.02f + 0.96f * pseudoRand(seed, 503))
             val baseY = height * (0.02f + 0.94f * pseudoRand(seed, 521))
-            val sizePx = drop.sizeDp * density * (0.8f + 0.4f * pseudoRand(seed, 547))
-            val runs = pseudoRand(seed, 563) < drop.runChance
+            val sizePx = drop.sizeDp * density * (0.8f + 0.4f * pseudoRand(seed, 547)) *
+                (if (drying) DRYING_DROP_SIZE else 1f)
+            val runs = !drying && pseudoRand(seed, 563) < drop.runChance
             val bmp = glassDropBitmaps[(pseudoRand(seed, 577) * GLASS_DROP_SHAPES).toInt().coerceIn(0, GLASS_DROP_SHAPES - 1)]
             if (bmp == null || bmp.isRecycled) continue
             // Every life gets its own proportions and may be mirrored (the light stays below)
@@ -1213,24 +1236,27 @@ class CssWeatherOverlayRenderer(
         width: Int,
         height: Int,
         t: Float,
-        bandCount: Int,
+        /** Which of the (at most four, top to bottom) fog banks to draw. */
+        bands: IntRange,
+        /** Share of the full-screen haze veil drawn with these banks. */
+        hazeScale: Float,
         alphaScale: Float,
         isDaylight: Boolean
     ) {
         if (alphaScale <= 0.005f) return
 
         // Soft full-screen atmospheric mist veil (clean & ethereal, no blotchy clouds)
-        shapePaint.shader = if (isDaylight) fogHazeDayShader else fogHazeNightShader
-        shapePaint.alpha = (255f * alphaScale).roundToInt().coerceIn(0, 255)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shapePaint)
-        shapePaint.shader = null
+        if (hazeScale > 0f) {
+            shapePaint.shader = if (isDaylight) fogHazeDayShader else fogHazeNightShader
+            shapePaint.alpha = (255f * alphaScale * hazeScale).roundToInt().coerceIn(0, 255)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shapePaint)
+            shapePaint.shader = null
+        }
 
-        if (bandCount <= 0) return
         val fogW = width * 1.75f
         val fogH = height * 0.38f
-        val bands = bandCount.coerceAtMost(4)
 
-        for (i in 0 until bands) {
+        for (i in bands) {
             val bmp = getOrRequestFogBitmap(i % 2, isDaylight) ?: continue
             if (bmp.isRecycled) continue
 
@@ -2268,6 +2294,18 @@ class CssWeatherOverlayRenderer(
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
 
+        /** Drops drying after rain are smaller and fainter than drops during rain. */
+        private const val DRYING_DROP_SIZE = 0.8f
+        private const val DRYING_DROP_OPACITY = 0.8f
+
+        /** Fog banks (from the top) that lie behind the subject; the ground banks pass in front. */
+        private const val FOG_FAR_BANDS = 2
+        /** Haze split around the subject: together about the haze of the undivided fog. */
+        private const val FOG_FAR_HAZE = 0.8f
+        private const val FOG_NEAR_HAZE = 0.35f
+        /** The ground banks in front are a little thinner, so the subject still reads through. */
+        private const val FOG_NEAR_ALPHA = 0.85f
+
         private val FULL_MOON = MoonPhase(index = MoonPhase.PHASE_COUNT / 2, southern = false)
         private const val MOON_TEXTURE_SIZE = 192
         private const val MOON_DISC_FRACTION = 0.42f
@@ -2634,7 +2672,7 @@ class CssWeatherOverlayRenderer(
             val countScale = PRECIP_COUNT_SCALE[precip]
             val speedScale = PRECIP_SPEED_SCALE[precip]
 
-            return when (effectType) {
+            val profile = when (effectType) {
                 WeatherEffectType.CLEAR_DAY -> EffectRenderProfile(
                     showSun = true,
                     sunStrength = 0.65f + 0.35f * safeIntensity,
@@ -2772,6 +2810,15 @@ class CssWeatherOverlayRenderer(
                     snowCount = scaledCount(50 + 35 * safeIntensity, countScale, MAX_SNOW_FLAKES),
                     snowWindFrac = windSign * SNOW_DRIFT_FRAC[windLevel]
                 )
+            }
+            // In the hour after rain, a dry sky still has a few drops drying on the glass
+            return if (levels.afterRain && profile.rainCount == 0 && profile.snowCount == 0) {
+                profile.copy(
+                    glassDropCount = scaledCount(8 + 6 * safeIntensity, 1f, MAX_GLASS_DROPS),
+                    glassDropsDrying = true
+                )
+            } else {
+                profile
             }
         }
     }

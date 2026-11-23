@@ -121,6 +121,25 @@ class CssWeatherOverlayTest {
         assertTrue(sleet.snowCount in 1 until snow.snowCount)
         assertTrue(sleet.glassDropCount > 0)
         assertFalse(sleet.showLightning)
+
+        // The hour after rain: a dry sky keeps a few drops drying on the glass, rain is unchanged
+        val dryingSky = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.PARTLY_CLOUDY,
+            isDaylight = true,
+            intensity = 0.72f,
+            levels = EffectLevels(afterRain = true)
+        )
+        assertTrue(dryingSky.glassDropCount in 1 until rain.glassDropCount)
+        assertTrue(dryingSky.glassDropsDrying)
+        assertEquals(0, partlyDay.glassDropCount)
+        val rainAfterRain = CssWeatherOverlayRenderer.profileFor(
+            effectType = WeatherEffectType.RAIN,
+            isDaylight = true,
+            intensity = 0.72f,
+            levels = EffectLevels(wind = WeatherLevels.windLevel(12.0), afterRain = true)
+        )
+        assertEquals(rain.glassDropCount, rainAfterRain.glassDropCount)
+        assertFalse(rainAfterRain.glassDropsDrying)
     }
 
     @Test

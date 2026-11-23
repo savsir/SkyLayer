@@ -200,7 +200,8 @@ class SkyLayerWallpaperService : WallpaperService() {
                     canvasEngine.requestRender()
                     refreshPowerSaveState()
 
-                    // The light phase (golden, twilight, day/night) and the moon follow the clock, not
+                    // The light phase (golden, twilight, day/night), the moon and the drops left
+                    // after rain follow the clock, not
                     // a new snapshot: an idle canvas engine or a still video frame would otherwise
                     // keep the old look until some other event. collectLatest cancels this wait
                     // as soon as a newer snapshot arrives.
@@ -208,7 +209,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                         val now = System.currentTimeMillis()
                         val nextLight = snapshot.weather.nextLightChangeAt(now)
                         val nextMoon = MoonPhase.nextChangeAt(now)
-                        val nextChange = if (nextLight != null) minOf(nextLight, nextMoon) else nextMoon
+                        val nextChange = listOfNotNull(nextLight, nextMoon, snapshot.weather.afterRainEndsAt(now)).min()
                         delay((nextChange - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
                         canvasEngine.requestRender()
                         videoPresenter?.onClockChanged()

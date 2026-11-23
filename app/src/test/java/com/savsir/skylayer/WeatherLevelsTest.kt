@@ -127,6 +127,48 @@ class WeatherLevelsTest {
         assertEquals(WeatherEffectType.HEAVY_RAIN, syncedAt(WeatherEffectType.HEAVY_RAIN, 0.0).effectType)
     }
 
+    private fun syncedEffect(effect: WeatherEffectType, at: Long, previous: WeatherState? = null) =
+        WeatherLevels.settle(
+            fresh = WeatherState(effectType = effect, temperatureCelsius = -2.0, updatedAtMillis = at),
+            previous = previous
+        )
+
+    @Test
+    fun `drops dry on the glass for an hour after the rain stopped`() {
+        val start = 10_000_000L
+        val raining = syncedEffect(WeatherEffectType.RAIN, start)
+        assertEquals(null, raining.rainEndedAtMillis)
+        val stopped = syncedEffect(WeatherEffectType.PARTLY_CLOUDY, start + 30 * 60_000L, previous = raining)
+        val endedAt = start + 30 * 60_000L
+        assertEquals(endedAt, stopped.rainEndedAtMillis)
+        assertTrue(stopped.isAfterRainAt(endedAt + 10 * 60_000L))
+        assertFalse(stopped.isAfterRainAt(endedAt + WeatherLevels.AFTER_RAIN_MS))
+        assertEquals(endedAt + WeatherLevels.AFTER_RAIN_MS, stopped.afterRainEndsAt(endedAt))
+        // A later dry sync keeps the time; snow stopping is not rain stopping
+        val stillDry = syncedEffect(WeatherEffectType.CLEAR_DAY, endedAt + 20 * 60_000L, previous = stopped)
+        assertEquals(endedAt, stillDry.rainEndedAtMillis)
+        val afterSnow = syncedEffect(
+            WeatherEffectType.CLOUDY,
+            start + 30 * 60_000L,
+            previous = syncedEffect(WeatherEffectType.SNOW, start)
+        )
+        assertEquals(null, afterSnow.rainEndedAtMillis)
+        // After a long gap between syncs nothing says the rain just stopped
+        val gapped = syncedEffect(WeatherEffectType.CLEAR_DAY, start + 5 * 3_600_000L, previous = raining)
+        assertEquals(null, gapped.rainEndedAtMillis)
+    }
+
+    @Test
+    fun `drying drops split only the clips that show them`() {
+        val now = System.currentTimeMillis()
+        val dry = WeatherState(effectType = WeatherEffectType.CLEAR_DAY, isDaylight = true, updatedAtMillis = now)
+        val afterRain = dry.copy(rainEndedAtMillis = now - 10 * 60_000L)
+        assertNotEquals(keyOf(dry), keyOf(afterRain))
+        // Rain itself ignores the flag
+        val rain = dry.copy(effectType = WeatherEffectType.RAIN)
+        assertEquals(keyOf(rain), keyOf(rain.copy(rainEndedAtMillis = now - 10 * 60_000L)))
+    }
+
     @Test
     fun `states saved before levels existed still get levels`() {
         val legacy = WeatherState(effectType = WeatherEffectType.SNOW, windSpeedKmh = 33.0, updatedAtMillis = 1L)

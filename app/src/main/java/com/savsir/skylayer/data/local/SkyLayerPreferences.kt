@@ -104,6 +104,7 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_WIND_LEVEL = intPreferencesKey("weather_wind_level")
         val WEATHER_WIND_BLOWS_RIGHT = booleanPreferencesKey("weather_wind_blows_right")
         val WEATHER_CLOUD_LEVEL = intPreferencesKey("weather_cloud_level")
+        val WEATHER_RAIN_ENDED_AT = longPreferencesKey("weather_rain_ended_at")
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
@@ -158,7 +159,8 @@ class SkyLayerPreferences(private val context: Context) {
                 precipitationLevel = prefs[Keys.WEATHER_PRECIP_LEVEL] ?: WeatherLevels.PRECIP_MODERATE,
                 windLevel = prefs[Keys.WEATHER_WIND_LEVEL],
                 windBlowsRight = prefs[Keys.WEATHER_WIND_BLOWS_RIGHT],
-                cloudLevel = prefs[Keys.WEATHER_CLOUD_LEVEL]
+                cloudLevel = prefs[Keys.WEATHER_CLOUD_LEVEL],
+                rainEndedAtMillis = prefs[Keys.WEATHER_RAIN_ENDED_AT]
             ),
             settings = UserSettings(
                 language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
@@ -262,6 +264,7 @@ class SkyLayerPreferences(private val context: Context) {
             prefs.putOrRemove(Keys.WEATHER_WIND_LEVEL, weather.windLevel)
             prefs.putOrRemove(Keys.WEATHER_WIND_BLOWS_RIGHT, weather.windBlowsRight)
             prefs.putOrRemove(Keys.WEATHER_CLOUD_LEVEL, weather.cloudLevel)
+            prefs.putOrRemove(Keys.WEATHER_RAIN_ENDED_AT, weather.rainEndedAtMillis)
         }
     }
 

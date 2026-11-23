@@ -20,7 +20,9 @@ data class EffectLevels(
     val wind: Int = WeatherLevels.WIND_LIGHT,
     val windBlowsRight: Boolean = false,
     val cloud: Int? = null,
-    val precipitation: Int = WeatherLevels.PRECIP_MODERATE
+    val precipitation: Int = WeatherLevels.PRECIP_MODERATE,
+    /** Rain stopped within the hour: drying drops on the glass of a dry sky. */
+    val afterRain: Boolean = false
 ) {
     /**
      * The same levels with everything [effect] does not draw reset to its default, so the clip key
@@ -35,7 +37,8 @@ data class EffectLevels(
             // Calm rain falls almost straight down; its direction would only split clips
             windBlowsRight = if (windy) windBlowsRight else NEUTRAL.windBlowsRight,
             cloud = if (clouded) cloud else null,
-            precipitation = if (precipitating) precipitation else NEUTRAL.precipitation
+            precipitation = if (precipitating) precipitation else NEUTRAL.precipitation,
+            afterRain = afterRain && !precipitating
         )
     }
 
@@ -123,8 +126,17 @@ object WeatherLevels {
         } else {
             windBlowsRight(fresh.windDirectionDegrees, prior?.windBlowsRight)
         }
+        val effect = sleetByTemperature(fresh, prior)
+        val now = fresh.updatedAtMillis
+        val rainEndedAt = when {
+            effect.isPrecipitation() -> null
+            // Only when the last sync is recent: after a long gap the rain is long gone
+            prior != null && prior.effectType.isWet() && now - prior.updatedAtMillis <= RAIN_END_MAX_GAP_MS -> now
+            else -> prior?.rainEndedAtMillis?.takeIf { now - it < AFTER_RAIN_MS }
+        }
         return fresh.copy(
-            effectType = sleetByTemperature(fresh, prior),
+            effectType = effect,
+            rainEndedAtMillis = rainEndedAt,
             windLevel = windLevel,
             windBlowsRight = blowsRight,
             cloudLevel = cloudLevel(fresh.cloudCoverPercent, prior?.cloudLevel)
@@ -151,16 +163,24 @@ object WeatherLevels {
         }
     }
 
+    private fun WeatherEffectType.isWet(): Boolean = isPrecipitation() && this != WeatherEffectType.SNOW
+
+    /** How long drops stay drying on the glass after the rain stopped. */
+    const val AFTER_RAIN_MS = 60L * 60_000L
+    /** The longest sync interval; a longer gap says nothing about when the rain stopped. */
+    private const val RAIN_END_MAX_GAP_MS = 3L * 60L * 60_000L
+
     private const val SLEET_RAIN_MAX_C = 1.0
     private const val SLEET_SNOW_MIN_C = 3.0
     private const val SLEET_STICKY_C = 2.0
 
     /** The levels [weather] is drawn with; states saved before levels existed fall back to raw edges. */
-    fun effectLevels(weather: WeatherState): EffectLevels = EffectLevels(
+    fun effectLevels(weather: WeatherState, nowMillis: Long = System.currentTimeMillis()): EffectLevels = EffectLevels(
         wind = weather.windLevel ?: windLevel(weather.windSpeedKmh),
         windBlowsRight = weather.windBlowsRight ?: EffectLevels.NEUTRAL.windBlowsRight,
         cloud = weather.cloudLevel ?: cloudLevel(weather.cloudCoverPercent),
-        precipitation = weather.precipitationLevel.coerceIn(PRECIP_LIGHT, PRECIP_HEAVY)
+        precipitation = weather.precipitationLevel.coerceIn(PRECIP_LIGHT, PRECIP_HEAVY),
+        afterRain = weather.isAfterRainAt(nowMillis)
     )
 
     /**
