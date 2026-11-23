@@ -26,7 +26,7 @@ class OpenMeteoProvider(
         val response: OpenMeteoResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
-            parameter("current", "temperature_2m,weather_code,is_day,cloud_cover,wind_speed_10m")
+            parameter("current", "temperature_2m,weather_code,is_day,cloud_cover,wind_speed_10m,wind_direction_10m")
             parameter("daily", "sunrise,sunset")
             parameter("forecast_days", 1)
             parameter("timezone", "auto")
@@ -65,7 +65,9 @@ class OpenMeteoProvider(
             latitude = latitude,
             longitude = longitude,
             updatedAtMillis = nowMillis,
-            providerType = WeatherProviderType.OPEN_METEO
+            providerType = WeatherProviderType.OPEN_METEO,
+            windDirectionDegrees = current.windDirection10m,
+            precipitationLevel = WeatherCodeMapper.precipitationLevelFromWmoCode(current.weatherCode)
         )
     }
 
@@ -120,7 +122,8 @@ class OpenMeteoProvider(
         @SerialName("weather_code") val weatherCode: Int,
         @SerialName("is_day") val isDay: Int,
         @SerialName("cloud_cover") val cloudCover: Int = 0,
-        @SerialName("wind_speed_10m") val windSpeed10m: Double = 0.0
+        @SerialName("wind_speed_10m") val windSpeed10m: Double = 0.0,
+        @SerialName("wind_direction_10m") val windDirection10m: Double? = null
     )
 
     @Serializable

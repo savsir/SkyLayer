@@ -14,7 +14,9 @@ enum class WeatherEffectType(@param:StringRes val labelRes: Int) {
     RAIN(R.string.weather_rain),
     HEAVY_RAIN(R.string.weather_heavy_rain),
     THUNDERSTORM(R.string.weather_thunderstorm),
-    SNOW(R.string.weather_snow)
+    SNOW(R.string.weather_snow),
+    /** Rain mixed with snow (sleet, freezing rain): drawn as both at once. */
+    SLEET(R.string.weather_sleet)
 }
 
 enum class EffectSourceMode {
@@ -81,7 +83,15 @@ data class WeatherState(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val updatedAtMillis: Long = 0L,
-    val providerType: WeatherProviderType = WeatherProviderType.OPEN_METEO
+    val providerType: WeatherProviderType = WeatherProviderType.OPEN_METEO,
+    /** Meteorological direction the wind comes from, in degrees; null when not reported. */
+    val windDirectionDegrees: Double? = null,
+    /** Intensity within the effect, from the provider's condition code (see [WeatherLevels]). */
+    val precipitationLevel: Int = WeatherLevels.PRECIP_MODERATE,
+    /** Sticky levels filled by [WeatherLevels.settle]; null in states saved before they existed. */
+    val windLevel: Int? = null,
+    val windBlowsRight: Boolean? = null,
+    val cloudLevel: Int? = null
 ) {
     fun isDaylightAt(nowMillis: Long = System.currentTimeMillis()): Boolean {
         val sunrise = sunriseEpochMillis
@@ -177,6 +187,23 @@ data class SkyLayerSnapshot(
 
     val activeIsDaylight: Boolean
         get() = weather.isDaylightAt()
+
+    /** Levels of [activeEffectType]; fields it does not draw are neutral (see [EffectLevels.relevantTo]). */
+    val activeEffectLevels: EffectLevels
+        get() = WeatherLevels.effectLevels(weather).relevantTo(activeEffectType)
+
+    /**
+     * Levels for the Studio preview. A chosen preview effect shows its usual look plus the real
+     * wind: the cloud cover or rain intensity of the actual weather would say nothing about it.
+     */
+    val studioPreviewEffectLevels: EffectLevels
+        get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {
+            val live = WeatherLevels.effectLevels(weather)
+            EffectLevels(wind = live.wind, windBlowsRight = live.windBlowsRight)
+                .relevantTo(studioPreviewEffectType)
+        } else {
+            activeEffectLevels
+        }
 
     val studioPreviewIsDaylight: Boolean
         get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {

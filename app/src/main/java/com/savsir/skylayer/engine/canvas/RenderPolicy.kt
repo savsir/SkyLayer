@@ -42,7 +42,8 @@ internal object RenderPolicy {
             WeatherEffectType.RAIN,
             WeatherEffectType.HEAVY_RAIN,
             WeatherEffectType.THUNDERSTORM,
-            WeatherEffectType.SNOW -> when {
+            WeatherEffectType.SNOW,
+            WeatherEffectType.SLEET -> when {
                 lowPower -> 50L
                 smoothPrecipitation && thermalLevel == THERMAL_NORMAL -> SMOOTH_PRECIPITATION_INTERVAL_MS
                 else -> 33L

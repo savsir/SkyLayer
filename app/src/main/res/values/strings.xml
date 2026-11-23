@@ -57,6 +57,7 @@
     <string name="weather_heavy_rain">Heavy Rain</string>
     <string name="weather_thunderstorm">Thunderstorm</string>
     <string name="weather_snow">Snow</string>
+    <string name="weather_sleet">Sleet</string>
 
     <!-- Effects Sheet -->
     <string name="sheet_effects_title">Weather Studio</string>

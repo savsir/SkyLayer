@@ -57,6 +57,7 @@
     <string name="weather_heavy_rain">Sağanak Yağış</string>
     <string name="weather_thunderstorm">Gök Gürültülü Fırtına</string>
     <string name="weather_snow">Kar Yağışlı</string>
+    <string name="weather_sleet">Karla Karışık Yağmur</string>
 
     <!-- Effects Sheet -->
     <string name="sheet_effects_title">Hava Durumu Stüdyosu</string>

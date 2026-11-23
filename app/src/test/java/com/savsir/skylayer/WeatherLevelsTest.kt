@@ -1,0 +1,151 @@
+package com.savsir.skylayer
+
+import com.savsir.skylayer.data.weather.WeatherCodeMapper
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherLevels
+import com.savsir.skylayer.domain.model.WeatherState
+import com.savsir.skylayer.engine.video.EffectClipBaker
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WeatherLevelsTest {
+
+    private fun synced(
+        effect: WeatherEffectType,
+        windKmh: Double,
+        windFrom: Double? = 270.0,
+        cloud: Int = 50,
+        previous: WeatherState? = null
+    ): WeatherState = WeatherLevels.settle(
+        fresh = WeatherState(
+            effectType = effect,
+            windSpeedKmh = windKmh,
+            windDirectionDegrees = windFrom,
+            cloudCoverPercent = cloud,
+            updatedAtMillis = 1L
+        ),
+        previous = previous
+    )
+
+    private fun keyOf(weather: WeatherState): String =
+        EffectClipBaker.clipKey(SkyLayerSnapshot(weather = weather), 1080, 2400, "build")
+
+    @Test
+    fun `wind levels follow the edges without a previous level`() {
+        assertEquals(0, WeatherLevels.windLevel(4.0))
+        assertEquals(1, WeatherLevels.windLevel(12.0))
+        assertEquals(2, WeatherLevels.windLevel(25.0))
+        assertEquals(3, WeatherLevels.windLevel(35.0))
+        assertEquals(WeatherLevels.WIND_LEVEL_MAX, WeatherLevels.windLevel(80.0))
+    }
+
+    @Test
+    fun `a value hovering around an edge keeps its level`() {
+        // 20 km/h is the light/moderate edge; within the margin nothing moves
+        assertEquals(1, WeatherLevels.windLevel(21.5, previous = 1))
+        assertEquals(2, WeatherLevels.windLevel(18.5, previous = 2))
+        // Past the margin it moves, and as far as needed
+        assertEquals(2, WeatherLevels.windLevel(23.5, previous = 1))
+        assertEquals(4, WeatherLevels.windLevel(60.0, previous = 0))
+        assertEquals(0, WeatherLevels.windLevel(2.0, previous = 3))
+        // Cloud cover uses the same rule
+        assertEquals(1, WeatherLevels.cloudLevel(63, previous = 1))
+        assertEquals(2, WeatherLevels.cloudLevel(67, previous = 1))
+    }
+
+    @Test
+    fun `wind direction flips only with a clear sideways share`() {
+        assertTrue(WeatherLevels.windBlowsRight(270.0)!!)
+        assertFalse(WeatherLevels.windBlowsRight(90.0)!!)
+        // Nearly due north: the sideways share flips sign but is too small to matter
+        assertTrue(WeatherLevels.windBlowsRight(5.0, previous = true)!!)
+        assertFalse(WeatherLevels.windBlowsRight(355.0, previous = false)!!)
+        // A clear turn to an easterly wind does flip it
+        assertEquals(false, WeatherLevels.windBlowsRight(120.0, previous = true))
+        assertEquals(true, WeatherLevels.windBlowsRight(null, previous = true))
+    }
+
+    @Test
+    fun `small changes between syncs reuse the baked clip`() {
+        val first = synced(WeatherEffectType.RAIN, windKmh = 19.0)
+        val second = synced(WeatherEffectType.RAIN, windKmh = 21.0, windFrom = 280.0, previous = first)
+        val third = synced(WeatherEffectType.RAIN, windKmh = 18.0, windFrom = 260.0, previous = second)
+        assertEquals(keyOf(first), keyOf(second))
+        assertEquals(keyOf(second), keyOf(third))
+
+        val stormy = synced(WeatherEffectType.RAIN, windKmh = 38.0, previous = third)
+        assertNotEquals(keyOf(third), keyOf(stormy))
+    }
+
+    @Test
+    fun `fields an effect does not draw never split its clips`() {
+        val calmSun = synced(WeatherEffectType.CLEAR_DAY, windKmh = 3.0, cloud = 5)
+        val windySun = synced(WeatherEffectType.CLEAR_DAY, windKmh = 50.0, windFrom = 90.0, cloud = 20)
+        assertEquals(keyOf(calmSun), keyOf(windySun))
+
+        // Cloud cover matters to a cloudy sky, not to rain
+        val thinRain = synced(WeatherEffectType.RAIN, windKmh = 12.0, cloud = 40)
+        val thickRain = synced(WeatherEffectType.RAIN, windKmh = 12.0, cloud = 100)
+        assertEquals(keyOf(thinRain), keyOf(thickRain))
+        val brokenSky = synced(WeatherEffectType.CLOUDY, windKmh = 12.0, cloud = 70)
+        val overcast = synced(WeatherEffectType.CLOUDY, windKmh = 12.0, cloud = 100)
+        assertNotEquals(keyOf(brokenSky), keyOf(overcast))
+
+        // Calm rain falls straight down, so its direction does not matter either
+        val calmFromWest = synced(WeatherEffectType.RAIN, windKmh = 4.0, windFrom = 270.0)
+        val calmFromEast = synced(WeatherEffectType.RAIN, windKmh = 4.0, windFrom = 90.0)
+        assertEquals(keyOf(calmFromWest), keyOf(calmFromEast))
+    }
+
+    private fun syncedAt(effect: WeatherEffectType, celsius: Double, previous: WeatherState? = null) =
+        WeatherLevels.settle(
+            fresh = WeatherState(effectType = effect, temperatureCelsius = celsius, updatedAtMillis = 1L),
+            previous = previous
+        )
+
+    @Test
+    fun `rain and snow near freezing become sleet and stay so around the threshold`() {
+        assertEquals(WeatherEffectType.RAIN, syncedAt(WeatherEffectType.RAIN, 1.5).effectType)
+        val sleet = syncedAt(WeatherEffectType.RAIN, 0.5)
+        assertEquals(WeatherEffectType.SLEET, sleet.effectType)
+        // 1.5 °C alone would be rain, but after sleet it sticks until above 2 °C
+        val stillSleet = syncedAt(WeatherEffectType.RAIN, 1.5, previous = sleet)
+        assertEquals(WeatherEffectType.SLEET, stillSleet.effectType)
+        assertEquals(WeatherEffectType.RAIN, syncedAt(WeatherEffectType.RAIN, 2.5, previous = stillSleet).effectType)
+
+        assertEquals(WeatherEffectType.SNOW, syncedAt(WeatherEffectType.SNOW, 2.5).effectType)
+        val wetSnow = syncedAt(WeatherEffectType.SNOW, 3.5)
+        assertEquals(WeatherEffectType.SLEET, wetSnow.effectType)
+        assertEquals(WeatherEffectType.SLEET, syncedAt(WeatherEffectType.SNOW, 2.5, previous = wetSnow).effectType)
+        assertEquals(WeatherEffectType.SNOW, syncedAt(WeatherEffectType.SNOW, 1.0, previous = wetSnow).effectType)
+
+        // Heavy rain keeps its look even when cold
+        assertEquals(WeatherEffectType.HEAVY_RAIN, syncedAt(WeatherEffectType.HEAVY_RAIN, 0.0).effectType)
+    }
+
+    @Test
+    fun `states saved before levels existed still get levels`() {
+        val legacy = WeatherState(effectType = WeatherEffectType.SNOW, windSpeedKmh = 33.0, updatedAtMillis = 1L)
+        val levels = WeatherLevels.effectLevels(legacy)
+        assertEquals(3, levels.wind)
+        assertEquals(WeatherLevels.PRECIP_MODERATE, levels.precipitation)
+    }
+
+    @Test
+    fun `condition codes give the intensity within their effect`() {
+        assertEquals(WeatherLevels.PRECIP_LIGHT, WeatherCodeMapper.precipitationLevelFromWmoCode(61))
+        assertEquals(WeatherLevels.PRECIP_MODERATE, WeatherCodeMapper.precipitationLevelFromWmoCode(63))
+        assertEquals(WeatherLevels.PRECIP_MODERATE, WeatherCodeMapper.precipitationLevelFromWmoCode(65))
+        assertEquals(WeatherLevels.PRECIP_HEAVY, WeatherCodeMapper.precipitationLevelFromWmoCode(82))
+        assertEquals(WeatherLevels.PRECIP_HEAVY, WeatherCodeMapper.precipitationLevelFromWmoCode(75))
+        assertEquals(WeatherLevels.PRECIP_LIGHT, WeatherCodeMapper.precipitationLevelFromOpenWeatherId(500))
+        assertEquals(WeatherLevels.PRECIP_HEAVY, WeatherCodeMapper.precipitationLevelFromOpenWeatherId(504))
+        assertEquals(WeatherLevels.PRECIP_MODERATE, WeatherCodeMapper.precipitationLevelFromOpenWeatherId(800))
+        assertEquals(WeatherLevels.PRECIP_LIGHT, WeatherCodeMapper.precipitationLevelFromWmoCode(66))
+        assertEquals(WeatherLevels.PRECIP_HEAVY, WeatherCodeMapper.precipitationLevelFromWmoCode(67))
+    }
+}

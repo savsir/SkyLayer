@@ -26,6 +26,7 @@ import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherLevels
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import kotlinx.coroutines.flow.Flow
@@ -98,6 +99,11 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_LON = doublePreferencesKey("weather_lon")
         val WEATHER_UPDATED_AT = longPreferencesKey("weather_updated_at")
         val WEATHER_PROVIDER_USED = stringPreferencesKey("weather_provider_used")
+        val WEATHER_WIND_DIRECTION = doublePreferencesKey("weather_wind_direction")
+        val WEATHER_PRECIP_LEVEL = intPreferencesKey("weather_precip_level")
+        val WEATHER_WIND_LEVEL = intPreferencesKey("weather_wind_level")
+        val WEATHER_WIND_BLOWS_RIGHT = booleanPreferencesKey("weather_wind_blows_right")
+        val WEATHER_CLOUD_LEVEL = intPreferencesKey("weather_cloud_level")
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
@@ -147,7 +153,12 @@ class SkyLayerPreferences(private val context: Context) {
                 latitude = prefs[Keys.WEATHER_LAT],
                 longitude = prefs[Keys.WEATHER_LON],
                 updatedAtMillis = prefs[Keys.WEATHER_UPDATED_AT] ?: 0L,
-                providerType = enumOrDefault(prefs[Keys.WEATHER_PROVIDER_USED], WeatherProviderType.OPEN_METEO)
+                providerType = enumOrDefault(prefs[Keys.WEATHER_PROVIDER_USED], WeatherProviderType.OPEN_METEO),
+                windDirectionDegrees = prefs[Keys.WEATHER_WIND_DIRECTION],
+                precipitationLevel = prefs[Keys.WEATHER_PRECIP_LEVEL] ?: WeatherLevels.PRECIP_MODERATE,
+                windLevel = prefs[Keys.WEATHER_WIND_LEVEL],
+                windBlowsRight = prefs[Keys.WEATHER_WIND_BLOWS_RIGHT],
+                cloudLevel = prefs[Keys.WEATHER_CLOUD_LEVEL]
             ),
             settings = UserSettings(
                 language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
@@ -246,6 +257,11 @@ class SkyLayerPreferences(private val context: Context) {
             weather.longitude?.let { prefs[Keys.WEATHER_LON] = it }
             prefs[Keys.WEATHER_UPDATED_AT] = weather.updatedAtMillis
             prefs[Keys.WEATHER_PROVIDER_USED] = weather.providerType.name
+            prefs[Keys.WEATHER_PRECIP_LEVEL] = weather.precipitationLevel
+            prefs.putOrRemove(Keys.WEATHER_WIND_DIRECTION, weather.windDirectionDegrees)
+            prefs.putOrRemove(Keys.WEATHER_WIND_LEVEL, weather.windLevel)
+            prefs.putOrRemove(Keys.WEATHER_WIND_BLOWS_RIGHT, weather.windBlowsRight)
+            prefs.putOrRemove(Keys.WEATHER_CLOUD_LEVEL, weather.cloudLevel)
         }
     }
 
@@ -329,6 +345,10 @@ class SkyLayerPreferences(private val context: Context) {
             if (bootCount == null) prefs.remove(Keys.LOCK_SHIZUKU_BOOT_COUNT)
             else prefs[Keys.LOCK_SHIZUKU_BOOT_COUNT] = bootCount
         }
+    }
+
+    private fun <T : Any> MutablePreferences.putOrRemove(key: Preferences.Key<T>, value: T?) {
+        if (value != null) this[key] = value else remove(key)
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {

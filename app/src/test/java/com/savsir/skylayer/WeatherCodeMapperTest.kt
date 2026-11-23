@@ -51,8 +51,21 @@ class WeatherCodeMapperTest {
     }
 
     @Test
+    fun `freezing rain and mixed rain and snow map to sleet`() {
+        assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromWmoCode(66, true, 5.0))
+        assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromWmoCode(67, true, 5.0))
+        assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromOpenWeatherId(511, true, 5.0))
+        assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromOpenWeatherId(611, true, 5.0))
+        assertEquals(WeatherEffectType.SLEET, WeatherCodeMapper.fromOpenWeatherId(616, true, 5.0))
+        // Plain snow and the heavy rain range around 511 are unchanged
+        assertEquals(WeatherEffectType.SNOW, WeatherCodeMapper.fromOpenWeatherId(620, true, 5.0))
+        assertEquals(WeatherEffectType.HEAVY_RAIN, WeatherCodeMapper.fromOpenWeatherId(504, true, 5.0))
+        assertEquals(WeatherEffectType.HEAVY_RAIN, WeatherCodeMapper.fromOpenWeatherId(522, true, 5.0))
+    }
+
+    @Test
     fun `all weather effect types have valid string labels`() {
-        assertEquals(10, WeatherEffectType.entries.size)
+        assertEquals(11, WeatherEffectType.entries.size)
         WeatherEffectType.entries.forEach { effect ->
             assert(effect.labelRes != 0)
         }

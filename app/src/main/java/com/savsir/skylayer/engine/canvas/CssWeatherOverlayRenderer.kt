@@ -17,8 +17,10 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.util.Log
 import com.savsir.skylayer.data.local.WallpaperStorage
+import com.savsir.skylayer.domain.model.EffectLevels
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherLevels
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -95,7 +97,7 @@ class CssWeatherOverlayRenderer(
     private var cachedProfileEffect: WeatherEffectType? = null
     private var cachedProfileDaylight: Boolean = false
     private var cachedProfileIntensity: Float = Float.NaN
-    private var cachedProfileWind: Float = Float.NaN
+    private var cachedProfileLevels: EffectLevels? = null
     private val cloudBitmapRefs = arrayOfNulls<Bitmap>(CloudTone.entries.size * 2)
     private val fogBitmapRefs = arrayOfNulls<Bitmap>(4)
     private var renderedCycleGeneration: Int = 0
@@ -262,7 +264,7 @@ class CssWeatherOverlayRenderer(
             effectType,
             isDaylight,
             snapshot.config.intensity,
-            snapshot.weather.windSpeedKmh.toFloat()
+            if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
         )
         val fogBands = profile.fogBandCount.coerceAtMost(4)
         val deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L
@@ -306,6 +308,7 @@ class CssWeatherOverlayRenderer(
         val cfg = snapshot.config
         val effectType = if (usePreviewOverride) snapshot.studioPreviewEffectType else snapshot.activeEffectType
         val isDaylight = if (usePreviewOverride) snapshot.studioPreviewIsDaylight else snapshot.activeIsDaylight
+        val effectLevels = if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
 
         ensureParticleBitmaps()
         ensureWallpaperAssets(
@@ -400,7 +403,7 @@ class CssWeatherOverlayRenderer(
                         effectType = effectType,
                         isDaylight = isDaylight,
                         intensity = cfg.intensity,
-                        windSpeedKmh = snapshot.weather.windSpeedKmh.toFloat()
+                        levels = effectLevels
                     ),
                     isDaylight = isDaylight
                 )
@@ -418,7 +421,7 @@ class CssWeatherOverlayRenderer(
             effectType = effectType,
             isDaylight = isDaylight,
             intensity = cfg.intensity,
-            windSpeedKmh = snapshot.weather.windSpeedKmh.toFloat()
+            levels = effectLevels
         )
         val particleScale = RenderPolicy.particleScale(lowPowerHint, thermal, offlineBake)
         val rainTotal = (profile.rainCount * particleScale).roundToInt()
@@ -1461,23 +1464,23 @@ class CssWeatherOverlayRenderer(
         effectType: WeatherEffectType,
         isDaylight: Boolean,
         intensity: Float,
-        windSpeedKmh: Float
+        levels: EffectLevels
     ): EffectRenderProfile {
         val cached = cachedProfile
         if (cached != null &&
             cachedProfileEffect == effectType &&
             cachedProfileDaylight == isDaylight &&
             cachedProfileIntensity == intensity &&
-            cachedProfileWind == windSpeedKmh
+            cachedProfileLevels == levels
         ) {
             return cached
         }
-        val fresh = profileFor(effectType, isDaylight, intensity, windSpeedKmh)
+        val fresh = profileFor(effectType, isDaylight, intensity, levels)
         cachedProfile = fresh
         cachedProfileEffect = effectType
         cachedProfileDaylight = isDaylight
         cachedProfileIntensity = intensity
-        cachedProfileWind = windSpeedKmh
+        cachedProfileLevels = levels
         return fresh
     }
 
@@ -2504,16 +2507,32 @@ class CssWeatherOverlayRenderer(
             return 1f
         }
 
+        /** Rain tilt in degrees per wind level, calm (straight down) to gale. */
+        private val RAIN_TILT_DEG = floatArrayOf(0.5f, 2.5f, 4.0f, 5.5f, 7.5f)
+        /** How far snow drifts sideways over one fall per wind level, as a fraction of the width. */
+        private val SNOW_DRIFT_FRAC = floatArrayOf(0f, 0.05f, 0.09f, 0.13f, 0.18f)
+        /** Particle (and glass drop) count factors for light, moderate and heavy precipitation. */
+        private val PRECIP_COUNT_SCALE = floatArrayOf(0.62f, 1f, 1.28f)
+        private val PRECIP_SPEED_SCALE = floatArrayOf(0.92f, 1f, 1.07f)
+
+        private fun scaledCount(base: Float, factor: Float, max: Int): Int =
+            (base * factor).roundToInt().coerceIn(1, max)
+
         internal fun profileFor(
             effectType: WeatherEffectType,
             isDaylight: Boolean,
             intensity: Float,
-            windSpeedKmh: Float
+            levels: EffectLevels = EffectLevels.NEUTRAL
         ): EffectRenderProfile {
             val safeIntensity = intensity.coerceIn(0f, 1f)
-            // Calm rain falls straight down; wind tilts it by up to 7 degrees
-            val windBoost = (windSpeedKmh / 45f).coerceIn(0f, 1f) * 7f
-            val slant = 0.5f + windBoost
+            val windLevel = levels.wind.coerceIn(WeatherLevels.WIND_CALM, WeatherLevels.WIND_LEVEL_MAX)
+            // Positive slant carries rain to the left, positive snow drift to the right
+            val windSign = if (levels.windBlowsRight) 1f else -1f
+            val tilt = RAIN_TILT_DEG[windLevel]
+            fun rainSlant(extraDeg: Float) = -windSign * (tilt + extraDeg)
+            val precip = levels.precipitation.coerceIn(WeatherLevels.PRECIP_LIGHT, WeatherLevels.PRECIP_HEAVY)
+            val countScale = PRECIP_COUNT_SCALE[precip]
+            val speedScale = PRECIP_SPEED_SCALE[precip]
 
             return when (effectType) {
                 WeatherEffectType.CLEAR_DAY -> EffectRenderProfile(
@@ -2527,27 +2546,60 @@ class CssWeatherOverlayRenderer(
                     moonStarsStrength = 0.65f + 0.35f * safeIntensity,
                     moonDiscAlphaScale = 1.0f
                 )
-                WeatherEffectType.PARTLY_CLOUDY -> EffectRenderProfile(
-                    showSun = isDaylight,
-                    sunStrength = if (isDaylight) 0.56f + 0.28f * safeIntensity else 0f,
-                    includeLensHalos = false,
-                    showMoonAndStars = !isDaylight,
-                    moonStarsStrength = if (!isDaylight) 0.42f + 0.22f * safeIntensity else 0f,
-                    moonDiscAlphaScale = 0.90f,
-                    cloudLayers = listOf(
-                        CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.02f, opacity = 0.42f, flipHorizontal = true, heightFraction = 0.21f),
-                        CloudLayerSpec(CloudTone.LIGHT, driftIndex = 1, topFraction = 0.00f, opacity = 0.78f, flipHorizontal = false, heightFraction = 0.24f)
-                    ),
-                    cloudDriftScale = 0.25f,
-                    parallaxScale = 0.28f
-                )
-                WeatherEffectType.CLOUDY -> EffectRenderProfile(
-                    cloudLayers = listOf(
-                        CloudLayerSpec(CloudTone.HEAVY, driftIndex = 1, topFraction = -0.03f, opacity = 0.90f, flipHorizontal = false, heightFraction = 0.38f),
-                        CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = 0.00f, opacity = 0.80f, flipHorizontal = true, heightFraction = 0.36f),
-                        CloudLayerSpec(CloudTone.LIGHT, driftIndex = 3, topFraction = -0.05f, opacity = 0.68f, flipHorizontal = false, heightFraction = 0.30f)
+                WeatherEffectType.PARTLY_CLOUDY -> {
+                    // Few clouds: one thin layer and a brighter sky; broken: denser, dimmer
+                    val cloud = levels.cloud ?: 1
+                    val skyScale = when {
+                        cloud <= 0 -> 1.08f
+                        cloud == 1 -> 1f
+                        else -> 0.86f
+                    }
+                    EffectRenderProfile(
+                        showSun = isDaylight,
+                        sunStrength = if (isDaylight) (0.56f + 0.28f * safeIntensity) * skyScale else 0f,
+                        includeLensHalos = false,
+                        showMoonAndStars = !isDaylight,
+                        moonStarsStrength = if (!isDaylight) (0.42f + 0.22f * safeIntensity) * skyScale else 0f,
+                        moonDiscAlphaScale = 0.90f,
+                        cloudLayers = when {
+                            cloud <= 0 -> listOf(
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 1, topFraction = -0.01f, opacity = 0.60f, flipHorizontal = false, heightFraction = 0.21f)
+                            )
+                            cloud == 1 -> listOf(
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.02f, opacity = 0.42f, flipHorizontal = true, heightFraction = 0.21f),
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 1, topFraction = 0.00f, opacity = 0.78f, flipHorizontal = false, heightFraction = 0.24f)
+                            )
+                            else -> listOf(
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.02f, opacity = 0.58f, flipHorizontal = true, heightFraction = 0.24f),
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 1, topFraction = 0.00f, opacity = 0.88f, flipHorizontal = false, heightFraction = 0.27f)
+                            )
+                        },
+                        cloudDriftScale = 0.25f,
+                        parallaxScale = 0.28f
                     )
-                )
+                }
+                WeatherEffectType.CLOUDY -> {
+                    // Overcast is the full three-layer sky; broken cover thins it out
+                    val cloud = levels.cloud ?: WeatherLevels.CLOUD_LEVEL_MAX
+                    EffectRenderProfile(
+                        cloudLayers = when {
+                            cloud >= WeatherLevels.CLOUD_LEVEL_MAX -> listOf(
+                                CloudLayerSpec(CloudTone.HEAVY, driftIndex = 1, topFraction = -0.03f, opacity = 0.90f, flipHorizontal = false, heightFraction = 0.38f),
+                                CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = 0.00f, opacity = 0.80f, flipHorizontal = true, heightFraction = 0.36f),
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 3, topFraction = -0.05f, opacity = 0.68f, flipHorizontal = false, heightFraction = 0.30f)
+                            )
+                            cloud == WeatherLevels.CLOUD_LEVEL_MAX - 1 -> listOf(
+                                CloudLayerSpec(CloudTone.HEAVY, driftIndex = 1, topFraction = -0.03f, opacity = 0.76f, flipHorizontal = false, heightFraction = 0.36f),
+                                CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = 0.00f, opacity = 0.70f, flipHorizontal = true, heightFraction = 0.34f),
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 3, topFraction = -0.05f, opacity = 0.58f, flipHorizontal = false, heightFraction = 0.28f)
+                            )
+                            else -> listOf(
+                                CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = -0.02f, opacity = 0.76f, flipHorizontal = true, heightFraction = 0.34f),
+                                CloudLayerSpec(CloudTone.LIGHT, driftIndex = 3, topFraction = -0.05f, opacity = 0.66f, flipHorizontal = false, heightFraction = 0.28f)
+                            )
+                        }
+                    )
+                }
                 WeatherEffectType.FOG -> EffectRenderProfile(
                     cloudLayers = emptyList(),
                     fogBandCount = (3 + safeIntensity.roundToInt()).coerceIn(3, 4)
@@ -2557,44 +2609,44 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 1, topFraction = -0.03f, opacity = 0.84f, flipHorizontal = false, heightFraction = 0.34f),
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.04f, opacity = 0.62f, flipHorizontal = true, heightFraction = 0.30f)
                     ),
-                    rainCount = (60 + 50 * safeIntensity).roundToInt().coerceIn(60, 110),
-                    rainSpeedScale = 0.78f,
+                    rainCount = scaledCount((60 + 50 * safeIntensity).coerceIn(60f, 110f), countScale, MAX_RAIN_DROPS),
+                    rainSpeedScale = 0.78f * speedScale,
                     rainAlphaScale = 0.80f,
-                    rainSlantDeg = slant * 0.85f,
-                    glassDropCount = (10 + 8 * safeIntensity).roundToInt()
+                    rainSlantDeg = rainSlant(0f) * 0.85f,
+                    glassDropCount = scaledCount(10 + 8 * safeIntensity, countScale, MAX_GLASS_DROPS)
                 )
                 WeatherEffectType.RAIN -> EffectRenderProfile(
                     cloudLayers = listOf(
                         CloudLayerSpec(CloudTone.HEAVY, driftIndex = 1, topFraction = -0.03f, opacity = 0.88f, flipHorizontal = false, heightFraction = 0.36f),
                         CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = -0.02f, opacity = 0.74f, flipHorizontal = true, heightFraction = 0.34f)
                     ),
-                    rainCount = (180 + 100 * safeIntensity).roundToInt().coerceIn(180, 280),
-                    rainSpeedScale = 1.0f,
+                    rainCount = scaledCount((180 + 100 * safeIntensity).coerceIn(180f, 280f), countScale, MAX_RAIN_DROPS),
+                    rainSpeedScale = 1.0f * speedScale,
                     rainAlphaScale = 1.0f,
-                    rainSlantDeg = slant,
-                    glassDropCount = (20 + 14 * safeIntensity).roundToInt()
+                    rainSlantDeg = rainSlant(0f),
+                    glassDropCount = scaledCount(20 + 14 * safeIntensity, countScale, MAX_GLASS_DROPS)
                 )
                 WeatherEffectType.HEAVY_RAIN -> EffectRenderProfile(
                     cloudLayers = listOf(
                         CloudLayerSpec(CloudTone.STORM, driftIndex = 1, topFraction = -0.03f, opacity = 0.82f, flipHorizontal = false, heightFraction = 0.38f),
                         CloudLayerSpec(CloudTone.HEAVY, driftIndex = 2, topFraction = -0.04f, opacity = 0.86f, flipHorizontal = true, heightFraction = 0.35f)
                     ),
-                    rainCount = (300 + 120 * safeIntensity).roundToInt().coerceIn(300, MAX_RAIN_DROPS),
-                    rainSpeedScale = 1.24f,
+                    rainCount = scaledCount((300 + 120 * safeIntensity).coerceIn(300f, MAX_RAIN_DROPS.toFloat()), countScale, MAX_RAIN_DROPS),
+                    rainSpeedScale = 1.24f * speedScale,
                     rainAlphaScale = 1.0f,
-                    rainSlantDeg = slant + 1.0f,
-                    glassDropCount = (32 + 16 * safeIntensity).roundToInt().coerceAtMost(MAX_GLASS_DROPS)
+                    rainSlantDeg = rainSlant(1.0f),
+                    glassDropCount = scaledCount(32 + 16 * safeIntensity, countScale, MAX_GLASS_DROPS)
                 )
                 WeatherEffectType.THUNDERSTORM -> EffectRenderProfile(
                     cloudLayers = listOf(
                         CloudLayerSpec(CloudTone.STORM, driftIndex = 1, topFraction = -0.02f, opacity = 0.94f, flipHorizontal = false, heightFraction = 0.40f),
                         CloudLayerSpec(CloudTone.HEAVY, driftIndex = 2, topFraction = -0.04f, opacity = 0.76f, flipHorizontal = true, heightFraction = 0.36f)
                     ),
-                    rainCount = (280 + 120 * safeIntensity).roundToInt().coerceIn(280, 400),
-                    rainSpeedScale = 1.22f,
+                    rainCount = scaledCount((280 + 120 * safeIntensity).coerceIn(280f, 400f), countScale, MAX_RAIN_DROPS),
+                    rainSpeedScale = 1.22f * speedScale,
                     rainAlphaScale = 1.0f,
-                    rainSlantDeg = slant + 1.5f,
-                    glassDropCount = (28 + 14 * safeIntensity).roundToInt().coerceAtMost(MAX_GLASS_DROPS),
+                    rainSlantDeg = rainSlant(1.5f),
+                    glassDropCount = scaledCount(28 + 14 * safeIntensity, countScale, MAX_GLASS_DROPS),
                     showLightning = true
                 )
                 WeatherEffectType.SNOW -> EffectRenderProfile(
@@ -2602,8 +2654,23 @@ class CssWeatherOverlayRenderer(
                         CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 1, topFraction = -0.03f, opacity = 0.80f, flipHorizontal = false, heightFraction = 0.34f),
                         CloudLayerSpec(CloudTone.LIGHT, driftIndex = 2, topFraction = -0.04f, opacity = 0.68f, flipHorizontal = true, heightFraction = 0.30f)
                     ),
-                    snowCount = (90 + 60 * safeIntensity).roundToInt().coerceIn(90, MAX_SNOW_FLAKES),
-                    snowWindFrac = (windSpeedKmh / 45f).coerceIn(0f, 1f) * 0.18f
+                    snowCount = scaledCount((90 + 60 * safeIntensity).coerceIn(90f, MAX_SNOW_FLAKES.toFloat()), countScale, MAX_SNOW_FLAKES),
+                    snowWindFrac = windSign * SNOW_DRIFT_FRAC[windLevel]
+                )
+                WeatherEffectType.SLEET -> EffectRenderProfile(
+                    // Wet, grey sky between rain and snow
+                    cloudLayers = listOf(
+                        CloudLayerSpec(CloudTone.HEAVY, driftIndex = 1, topFraction = -0.03f, opacity = 0.84f, flipHorizontal = false, heightFraction = 0.36f),
+                        CloudLayerSpec(CloudTone.MEDIUM, driftIndex = 2, topFraction = -0.03f, opacity = 0.70f, flipHorizontal = true, heightFraction = 0.32f)
+                    ),
+                    // Thinner, slower rain than RAIN, so the flakes between the streaks stay visible
+                    rainCount = scaledCount(110 + 60 * safeIntensity, countScale, MAX_RAIN_DROPS),
+                    rainSpeedScale = 0.9f * speedScale,
+                    rainAlphaScale = 0.85f,
+                    rainSlantDeg = rainSlant(0f),
+                    glassDropCount = scaledCount(14 + 10 * safeIntensity, countScale, MAX_GLASS_DROPS),
+                    snowCount = scaledCount(50 + 35 * safeIntensity, countScale, MAX_SNOW_FLAKES),
+                    snowWindFrac = windSign * SNOW_DRIFT_FRAC[windLevel]
                 )
             }
         }

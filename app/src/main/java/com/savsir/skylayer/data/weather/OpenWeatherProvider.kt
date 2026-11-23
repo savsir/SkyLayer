@@ -68,7 +68,9 @@ class OpenWeatherProvider(
             latitude = latitude,
             longitude = longitude,
             updatedAtMillis = System.currentTimeMillis(),
-            providerType = WeatherProviderType.OPEN_WEATHER_MAP
+            providerType = WeatherProviderType.OPEN_WEATHER_MAP,
+            windDirectionDegrees = response.wind?.deg,
+            precipitationLevel = WeatherCodeMapper.precipitationLevelFromOpenWeatherId(conditionId)
         )
     }
 
@@ -95,7 +97,8 @@ class OpenWeatherProvider(
 
     @Serializable
     internal data class WindDto(
-        val speed: Double = 0.0
+        val speed: Double = 0.0,
+        val deg: Double? = null
     )
 
     @Serializable

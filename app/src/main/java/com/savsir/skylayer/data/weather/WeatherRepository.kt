@@ -4,6 +4,7 @@ import com.savsir.skylayer.data.local.SkyLayerPreferences
 import com.savsir.skylayer.data.location.LocationTracker
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.WeatherLevels
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -77,7 +78,9 @@ class WeatherRepository(
         // runCatching also catches cancellation; it must not turn into a "weather error"
         (fetched.exceptionOrNull() as? CancellationException)?.let { throw it }
 
-        return fetched.map { state ->
+        return fetched.map { fetchedState ->
+            // Keep the last sync's levels while values stay near them, so effect clips are reused
+            val state = WeatherLevels.settle(fresh = fetchedState, previous = snapshot.weather)
             preferences.saveWeatherState(state)
             WeatherRefresh(state = state, apiKeyRejected = apiKeyRejected)
         }

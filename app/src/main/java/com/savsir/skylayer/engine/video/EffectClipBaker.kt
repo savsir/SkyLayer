@@ -11,11 +11,9 @@ import android.os.SystemClock
 import android.view.Surface
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
-import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import java.io.File
 import java.security.MessageDigest
-import kotlin.math.roundToInt
 
 /**
  * The encoder stopped taking frames, usually because the device is busy. Not a sign that the video
@@ -285,22 +283,6 @@ internal class EffectClipBaker(
             (width.toLong() * height * FPS * 0.14).toLong().coerceIn(8_000_000L, 45_000_000L).toInt()
 
         /**
-         * Wind tilts rain (3° calm to 12° at 45 km/h and above) and carries snow sideways (up to
-         * 18% of the width per fall). Other effects ignore it. Buckets of about two degrees of
-         * rain tilt are hardly visible, so small wind changes between weather syncs must not
-         * trigger a new bake.
-         */
-        private fun windBucket(snapshot: SkyLayerSnapshot): Int = when (snapshot.activeEffectType) {
-            WeatherEffectType.DRIZZLE,
-            WeatherEffectType.RAIN,
-            WeatherEffectType.HEAVY_RAIN,
-            WeatherEffectType.THUNDERSTORM,
-            WeatherEffectType.SNOW ->
-                (snapshot.weather.windSpeedKmh / 45.0).coerceIn(0.0, 1.0).times(4.5).roundToInt()
-            else -> 0
-        }
-
-        /**
          * Everything that changes the pixels of a cycle; a different key means a new clip.
          * [buildStamp] ([com.savsir.skylayer.AppEnvironment.buildStamp]) changes with every
          * installed APK, so renderer changes never reuse old clips even without a versionCode bump.
@@ -313,7 +295,9 @@ internal class EffectClipBaker(
                 snapshot.activeIsDaylight,
                 // Clips baked before night dimming (or with another dim level) must not be reused
                 CssWeatherOverlayRenderer.NIGHT_DIM_COLOR,
-                windBucket(snapshot),
+                // Coarse, sticky levels only (WeatherLevels): a few km/h or percent more between
+                // syncs keeps the clip; fields the effect does not draw are already neutral
+                snapshot.activeEffectLevels,
                 snapshot.settings.effectDuration,
                 cfg.wallpaperVersion,
                 cfg.wallpaperScale,

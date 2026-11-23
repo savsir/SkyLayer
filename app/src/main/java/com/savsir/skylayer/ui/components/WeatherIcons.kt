@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Dehaze
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.SevereCold
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -25,4 +26,5 @@ fun WeatherEffectType.iconVector(): ImageVector = when (this) {
     WeatherEffectType.HEAVY_RAIN -> Icons.Rounded.Umbrella
     WeatherEffectType.THUNDERSTORM -> Icons.Rounded.Thunderstorm
     WeatherEffectType.SNOW -> Icons.Rounded.AcUnit
+    WeatherEffectType.SLEET -> Icons.Rounded.SevereCold
 }
