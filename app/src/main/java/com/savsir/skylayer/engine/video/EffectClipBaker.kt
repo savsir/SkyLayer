@@ -293,8 +293,12 @@ internal class EffectClipBaker(
                 buildStamp,
                 snapshot.activeEffectType,
                 snapshot.activeIsDaylight,
-                // Clips baked before night dimming (or with another dim level) must not be reused
-                CssWeatherOverlayRenderer.NIGHT_DIM_COLOR,
+                // Golden hour, twilight and night tint the wallpaper; the tint itself too, so a
+                // retuned color never reuses old clips
+                snapshot.activeDaylightPhase,
+                CssWeatherOverlayRenderer.lightTintColor(snapshot.activeDaylightPhase),
+                // Null whenever the effect shows no moon, so only clear nights split on it
+                snapshot.activeMoonPhase,
                 // Coarse, sticky levels only (WeatherLevels): a few km/h or percent more between
                 // syncs keeps the clip; fields the effect does not draw are already neutral
                 snapshot.activeEffectLevels,

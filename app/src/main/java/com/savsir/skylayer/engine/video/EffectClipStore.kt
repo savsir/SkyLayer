@@ -156,7 +156,10 @@ internal class EffectClipStore(private val context: Context) {
         const val KEY_FAILED_SESSIONS = "failed_sessions"
         const val KEY_LEGACY_UNEXPLAINED_BAKE_DEATHS = "unexplained_bake_deaths"
         const val MAX_FAILED_SESSIONS = 3
-        /** Day and night variants of the current weather plus one spare. */
-        const val MAX_CLIPS = 3
+        /**
+         * The current weather's light phases (day, golden, twilight, night) plus one spare, so a
+         * day's phases do not evict each other.
+         */
+        const val MAX_CLIPS = 5
     }
 }

@@ -1,6 +1,7 @@
 package com.savsir.skylayer.engine
 
 import android.app.KeyguardManager
+import android.app.WallpaperColors
 import android.app.WallpaperInfo
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
@@ -8,13 +9,22 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
+import android.util.Log
 import android.view.SurfaceHolder
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.EffectDuration
+import com.savsir.skylayer.domain.model.MoonPhase
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherState
 import com.savsir.skylayer.engine.canvas.CanvasWallpaperEngine
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import com.savsir.skylayer.engine.video.VideoWallpaperPresenter
@@ -26,6 +36,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 class SkyLayerWallpaperService : WallpaperService() {
 
@@ -64,6 +76,12 @@ class SkyLayerWallpaperService : WallpaperService() {
         private var replayOnHomeReturn: Boolean = false
         private var engineVisible: Boolean = false
         private var cachedWallpaperFlags: Int = 0
+
+        /** [WallpaperColors] once computed (typed Any: the class only exists from API 27). */
+        @Volatile
+        private var computedColors: Any? = null
+        private var colorsKey: String? = null
+        private var colorsJob: Job? = null
 
         private val serviceComponent: ComponentName by lazy {
             ComponentName(this@SkyLayerWallpaperService, SkyLayerWallpaperService::class.java)
@@ -170,6 +188,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                     lastEffectDuration = snapshot.settings.effectDuration
                     renderer.updateSnapshot(snapshot)
                     videoPresenter?.updateSnapshot(snapshot)
+                    refreshWallpaperColors(snapshot)
                     if (durationChanged) {
                         val action = coordinator.onDurationSettingChanged(
                             placement = resolvePlacement(),
@@ -181,16 +200,84 @@ class SkyLayerWallpaperService : WallpaperService() {
                     canvasEngine.requestRender()
                     refreshPowerSaveState()
 
-                    // Day/night follows the clock, not a new snapshot: an idle canvas engine or a
-                    // still video frame would otherwise keep the old look until some other event.
-                    // collectLatest cancels this wait as soon as a newer snapshot arrives.
+                    // The light phase (golden, twilight, day/night) and the moon follow the clock, not
+                    // a new snapshot: an idle canvas engine or a still video frame would otherwise
+                    // keep the old look until some other event. collectLatest cancels this wait
+                    // as soon as a newer snapshot arrives.
                     while (true) {
-                        val nextFlip = snapshot.weather.nextDaylightChangeAt() ?: break
-                        delay((nextFlip - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
+                        val now = System.currentTimeMillis()
+                        val nextLight = snapshot.weather.nextLightChangeAt(now)
+                        val nextMoon = MoonPhase.nextChangeAt(now)
+                        val nextChange = if (nextLight != null) minOf(nextLight, nextMoon) else nextMoon
+                        delay((nextChange - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
                         canvasEngine.requestRender()
                         videoPresenter?.onClockChanged()
                     }
                 }
+            }
+        }
+
+        /**
+         * Colors for Material You and the launcher. Taken from the wallpaper as it looks by day,
+         * whatever the time: the system re-themes on every color change, and golden hour,
+         * twilight and night would otherwise recolor the whole device several times a day.
+         */
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        override fun onComputeColors(): WallpaperColors? = computedColors as? WallpaperColors
+
+        private fun refreshWallpaperColors(snapshot: SkyLayerSnapshot) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+            val cfg = snapshot.config
+            val key = "${cfg.wallpaperPath}|${cfg.wallpaperVersion}|${cfg.wallpaperScale}|" +
+                "${cfg.wallpaperOffsetX}|${cfg.wallpaperOffsetY}"
+            if (key == colorsKey) return
+            colorsKey = key
+            colorsJob?.cancel()
+            val storage = appContainer.wallpaperStorage
+            val metrics = resources.displayMetrics
+            colorsJob = scope.launch {
+                val colors = withContext(Dispatchers.Default) {
+                    runCatching { computeDayColors(snapshot, storage, metrics.widthPixels, metrics.heightPixels) }
+                        .onFailure { Log.w(TAG, "wallpaper colors could not be computed", it) }
+                        .getOrNull()
+                } ?: return@launch
+                computedColors = colors
+                notifyColorsChanged()
+            }
+        }
+
+        /** Draws the plain wallpaper by day (no effects, no light tint) small and reads its colors. */
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun computeDayColors(
+            snapshot: SkyLayerSnapshot,
+            storage: WallpaperStorage,
+            screenWidth: Int,
+            screenHeight: Int
+        ): WallpaperColors {
+            val scale = COLOR_SAMPLE_MAX_PX / maxOf(screenWidth, screenHeight, 1).toFloat()
+            val width = (screenWidth * scale).roundToInt().coerceAtLeast(16)
+            val height = (screenHeight * scale).roundToInt().coerceAtLeast(16)
+            val daySnapshot = snapshot.copy(
+                weather = WeatherState(effectType = WeatherEffectType.CLEAR_DAY, isDaylight = true)
+            )
+            val sampler = CssWeatherOverlayRenderer(
+                context = applicationContext,
+                storage = storage,
+                autoFadeEnabled = true
+            )
+            try {
+                sampler.updateSnapshot(daySnapshot)
+                sampler.stopEffects()
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    sampler.drawFrame(Canvas(bitmap), width, height)
+                    return WallpaperColors.fromBitmap(bitmap)
+                } finally {
+                    bitmap.recycle()
+                }
+            } finally {
+                // Drew only on a software canvas, so its bitmaps can be freed right away
+                sampler.release(recycleBitmaps = true)
             }
         }
 
@@ -280,6 +367,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             runCatching { unregisterReceiver(screenStateReceiver) }
             snapshotJob?.cancel()
             thermalJob?.cancel()
+            colorsJob?.cancel()
             appContainer.thermalMonitor.release()
             scope.cancel()
             videoPresenter?.release()
@@ -386,7 +474,11 @@ class SkyLayerWallpaperService : WallpaperService() {
     }
 
     private companion object {
-        /** Redraw this long after the computed sunrise/sunset, so the flip has surely happened. */
+        const val TAG = "SkyLayerWallpaper"
+        /** Longest side of the bitmap the wallpaper colors are read from. */
+        const val COLOR_SAMPLE_MAX_PX = 256f
+
+        /** Redraw this long after a computed light or moon change, so it has surely happened. */
         const val DAYLIGHT_FLIP_MARGIN_MS = 1_000L
     }
 }

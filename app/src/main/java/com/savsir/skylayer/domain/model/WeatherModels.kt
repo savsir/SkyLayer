@@ -24,10 +24,13 @@ enum class EffectSourceMode {
     PREVIEW
 }
 
-enum class PreviewDaylightMode {
-    AUTO,
-    DAY,
-    NIGHT
+enum class PreviewDaylightMode(
+    /** The light this mode forces in the Studio preview; null for AUTO (follows the clock). */
+    val forcedPhase: DaylightPhase?
+) {
+    AUTO(null),
+    DAY(DaylightPhase.DAY),
+    NIGHT(DaylightPhase.NIGHT)
 }
 
 enum class WeatherProviderType {
@@ -105,22 +108,29 @@ data class WeatherState(
         return isDaylight
     }
 
+    /** [DaylightPhase] at [nowMillis]; without sunrise/sunset data just day or night. */
+    fun daylightPhaseAt(nowMillis: Long = System.currentTimeMillis()): DaylightPhase {
+        val sunrise = sunriseEpochMillis
+        val sunset = sunsetEpochMillis
+        if (sunrise != null && sunset != null && sunset > sunrise) {
+            val daylightSpan = (sunset - sunrise).coerceIn(0L, SkyClock.DAY_MS)
+            val elapsedSinceSunrise = ((nowMillis - sunrise) % SkyClock.DAY_MS + SkyClock.DAY_MS) % SkyClock.DAY_MS
+            return SkyClock.phaseAt(elapsedSinceSunrise, daylightSpan)
+        }
+        return if (isDaylight) DaylightPhase.DAY else DaylightPhase.NIGHT
+    }
+
     /**
-     * When [isDaylightAt] flips next (the next sunrise or sunset, repeated daily like
-     * [isDaylightAt] does), or null without sunrise/sunset data.
+     * When [daylightPhaseAt] (and so also [isDaylightAt]) changes next, or null without
+     * sunrise/sunset data.
      */
-    fun nextDaylightChangeAt(nowMillis: Long = System.currentTimeMillis()): Long? {
+    fun nextLightChangeAt(nowMillis: Long = System.currentTimeMillis()): Long? {
         val sunrise = sunriseEpochMillis ?: return null
         val sunset = sunsetEpochMillis ?: return null
         if (sunset <= sunrise) return null
-        val dayMs = 86_400_000L
-        val daylightSpan = (sunset - sunrise).coerceIn(0L, dayMs)
-        val elapsedSinceSunrise = ((nowMillis - sunrise) % dayMs + dayMs) % dayMs
-        return if (elapsedSinceSunrise < daylightSpan) {
-            nowMillis + (daylightSpan - elapsedSinceSunrise)
-        } else {
-            nowMillis + (dayMs - elapsedSinceSunrise)
-        }
+        val daylightSpan = (sunset - sunrise).coerceIn(0L, SkyClock.DAY_MS)
+        val elapsedSinceSunrise = ((nowMillis - sunrise) % SkyClock.DAY_MS + SkyClock.DAY_MS) % SkyClock.DAY_MS
+        return nowMillis + SkyClock.untilNextBoundary(elapsedSinceSunrise, daylightSpan)
     }
 
     fun resolveEffectType(nowMillis: Long = System.currentTimeMillis()): WeatherEffectType {
@@ -188,6 +198,39 @@ data class SkyLayerSnapshot(
     val activeIsDaylight: Boolean
         get() = weather.isDaylightAt()
 
+    /** Light over the wallpaper; golden only where [DaylightPhase.allowsGolden]. */
+    val activeDaylightPhase: DaylightPhase
+        get() = weather.daylightPhaseAt().under(activeEffectType)
+
+    /**
+     * Light of the Studio preview: plain day or night when forced, otherwise the live phase while
+     * it agrees with the preview's day or night (plain day or night when it does not).
+     */
+    val studioPreviewDaylightPhase: DaylightPhase
+        get() {
+            if (config.sourceMode != EffectSourceMode.PREVIEW) return activeDaylightPhase
+            val isDay = studioPreviewIsDaylight
+            val live = weather.daylightPhaseAt()
+            val phase = config.previewDaylightMode.forcedPhase ?: when {
+                live.isDay == isDay -> live
+                isDay -> DaylightPhase.DAY
+                else -> DaylightPhase.NIGHT
+            }
+            return phase.under(studioPreviewEffectType)
+        }
+
+    /** The moon of tonight, or null for effects that do not show it (only its look matters). */
+    val activeMoonPhase: MoonPhase?
+        get() = moonPhaseFor(activeEffectType, activeIsDaylight)
+
+    val studioPreviewMoonPhase: MoonPhase?
+        get() = moonPhaseFor(studioPreviewEffectType, studioPreviewIsDaylight)
+
+    private fun moonPhaseFor(effect: WeatherEffectType, isDay: Boolean): MoonPhase? {
+        val moonUp = !isDay && (effect == WeatherEffectType.CLEAR_NIGHT || effect == WeatherEffectType.PARTLY_CLOUDY)
+        return if (moonUp) MoonPhase.at(System.currentTimeMillis(), weather.latitude) else null
+    }
+
     /** Levels of [activeEffectType]; fields it does not draw are neutral (see [EffectLevels.relevantTo]). */
     val activeEffectLevels: EffectLevels
         get() = WeatherLevels.effectLevels(weather).relevantTo(activeEffectType)
@@ -207,14 +250,10 @@ data class SkyLayerSnapshot(
 
     val studioPreviewIsDaylight: Boolean
         get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {
-            when (config.previewDaylightMode) {
-                PreviewDaylightMode.DAY -> true
-                PreviewDaylightMode.NIGHT -> false
-                PreviewDaylightMode.AUTO -> when (config.previewEffectType) {
-                    WeatherEffectType.CLEAR_DAY -> true
-                    WeatherEffectType.CLEAR_NIGHT -> false
-                    else -> weather.isDaylightAt()
-                }
+            config.previewDaylightMode.forcedPhase?.isDay ?: when (config.previewEffectType) {
+                WeatherEffectType.CLEAR_DAY -> true
+                WeatherEffectType.CLEAR_NIGHT -> false
+                else -> weather.isDaylightAt()
             }
         } else {
             weather.isDaylightAt()

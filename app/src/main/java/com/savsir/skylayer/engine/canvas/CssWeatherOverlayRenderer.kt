@@ -17,7 +17,9 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.util.Log
 import com.savsir.skylayer.data.local.WallpaperStorage
+import com.savsir.skylayer.domain.model.DaylightPhase
 import com.savsir.skylayer.domain.model.EffectLevels
+import com.savsir.skylayer.domain.model.MoonPhase
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherLevels
@@ -156,6 +158,11 @@ class CssWeatherOverlayRenderer(
     /** Indexed by [StarSpec.tint]: cool blue-white, neutral white, warm yellow. */
     private val starBitmaps = arrayOfNulls<Bitmap>(STAR_TINTS)
     private var moonDiscBitmap: Bitmap? = null
+    /** Full-moon pixels, baked once; each phase is cut from them ([applyMoonPhase]). */
+    private var moonAlbedoPixels: IntArray? = null
+    private var moonDiscPhase: MoonPhase? = null
+    /** The phase [ensureMoonDisc] should show; set from the snapshot every frame. */
+    private var wantedMoonPhase: MoonPhase = FULL_MOON
     private var sunRayBitmap: Bitmap? = null
     /** Indexed by [FlareGhostSpec.style]. */
     private val flareGhostBitmaps = arrayOfNulls<Bitmap>(FLARE_GHOST_STYLES)
@@ -184,13 +191,17 @@ class CssWeatherOverlayRenderer(
     private val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flashCutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    // Night dimming: one full-screen rect over the wallpaper, and the same tint applied to the
-    // subject cutout's own pixels so it does not pop out brighter than the dimmed scene behind it.
-    private val nightDimPaint = Paint().apply { color = NIGHT_DIM_COLOR }
-    private val nightDimFilter = PorterDuffColorFilter(NIGHT_DIM_COLOR, PorterDuff.Mode.SRC_ATOP)
-    private val nightFastBlitPaint = Paint().apply { colorFilter = nightDimFilter }
-    private val nightCutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = nightDimFilter
+    // Time-of-day light (golden, twilight, night): one full-screen veil over the wallpaper, and
+    // the same tint applied to the subject cutout's own pixels so it does not pop out of the
+    // tinted scene behind it. Indexed by DaylightPhase.ordinal; DAY draws no veil.
+    private val lightVeilPaints = DaylightPhase.entries.map { Paint().apply { color = lightTintColor(it) } }
+    private val lightFastBlitPaints = DaylightPhase.entries.map { phase ->
+        Paint().apply { colorFilter = PorterDuffColorFilter(lightTintColor(phase), PorterDuff.Mode.SRC_ATOP) }
+    }
+    private val lightCutoutPaints = DaylightPhase.entries.map { phase ->
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = PorterDuffColorFilter(lightTintColor(phase), PorterDuff.Mode.SRC_ATOP)
+        }
     }
     private var lastFlashTintAlpha: Int = -1
 
@@ -309,6 +320,9 @@ class CssWeatherOverlayRenderer(
         val effectType = if (usePreviewOverride) snapshot.studioPreviewEffectType else snapshot.activeEffectType
         val isDaylight = if (usePreviewOverride) snapshot.studioPreviewIsDaylight else snapshot.activeIsDaylight
         val effectLevels = if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
+        val lightPhase = if (usePreviewOverride) snapshot.studioPreviewDaylightPhase else snapshot.activeDaylightPhase
+        wantedMoonPhase = (if (usePreviewOverride) snapshot.studioPreviewMoonPhase else snapshot.activeMoonPhase)
+            ?: FULL_MOON
 
         ensureParticleBitmaps()
         ensureWallpaperAssets(
@@ -389,8 +403,8 @@ class CssWeatherOverlayRenderer(
         }
         val t = if (autoFadeEnabled) animationTimeSeconds else ((nowNs - startTimeNs) / 1_000_000_000.0).toFloat()
 
-        // 1. Base Wallpaper (untouched by day, lightly dimmed at night)
-        drawBaseWallpaper(canvas, safeW, safeH, isDaylight)
+        // 1. Base Wallpaper (untouched by day, tinted by golden hour, twilight and night)
+        drawBaseWallpaper(canvas, safeW, safeH, isDaylight, lightPhase)
 
         effectFading = autoFadeEnabled && isEffectActive && effectAlpha < 0.999f
 
@@ -519,7 +533,7 @@ class CssWeatherOverlayRenderer(
 
         // 3. Foreground Subject Cutout (1:1 viewport-cropped bitmap when settled, or matrix-aligned during pinch)
         if (useDepthCutout) {
-            drawSubjectCutout(canvas, flashStrength, isDaylight)
+            drawSubjectCutout(canvas, flashStrength, lightPhase)
         }
 
         // 4. Front Weather Layer (in front of subject cutout, full-screen edge-to-edge)
@@ -586,12 +600,13 @@ class CssWeatherOverlayRenderer(
         return true
     }
 
-    private fun drawSubjectCutout(canvas: Canvas, flashStrength: Float, isDaylight: Boolean) {
+    private fun drawSubjectCutout(canvas: Canvas, flashStrength: Float, lightPhase: DaylightPhase) {
+        val untinted = lightPhase == DaylightPhase.DAY
         if (!overrideTransformActive) {
             if (vpCutoutOffscreen) return
             val vpCutout = viewportCutoutBitmap
             if (vpCutout != null && !vpCutout.isRecycled) {
-                val blit = if (isDaylight) fastBlitPaint else nightFastBlitPaint
+                val blit = if (untinted) fastBlitPaint else lightFastBlitPaints[lightPhase.ordinal]
                 canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
                 if (flashStrength > 0.08f) {
                     prepareFlashCutoutPaint(flashStrength)
@@ -602,7 +617,7 @@ class CssWeatherOverlayRenderer(
         }
         val cutout = rawSubjectCutoutBitmap ?: return
         if (cutout.isRecycled) return
-        canvas.drawBitmap(cutout, cutoutDrawMatrix, if (isDaylight) bitmapPaint else nightCutoutPaint)
+        canvas.drawBitmap(cutout, cutoutDrawMatrix, if (untinted) bitmapPaint else lightCutoutPaints[lightPhase.ordinal])
         if (flashStrength > 0.08f) {
             prepareFlashCutoutPaint(flashStrength)
             canvas.drawBitmap(cutout, cutoutDrawMatrix, flashCutoutPaint)
@@ -620,24 +635,35 @@ class CssWeatherOverlayRenderer(
         }
     }
 
-    private fun drawBaseWallpaper(canvas: Canvas, width: Int, height: Int, isDaylight: Boolean) {
+    private fun drawBaseWallpaper(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        isDaylight: Boolean,
+        lightPhase: DaylightPhase
+    ) {
+        val veil = lightVeilPaints[lightPhase.ordinal]
+        val tinted = lightPhase != DaylightPhase.DAY
         val vpWp = if (!overrideTransformActive) viewportWallpaperBitmap else null
         if (vpWp != null && !vpWp.isRecycled) {
             canvas.drawBitmap(vpWp, 0f, 0f, fastBlitPaint)
-            if (!isDaylight) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), nightDimPaint)
+            if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
         }
         val wp = rawWallpaperBitmap
         if (wp != null && !wp.isRecycled) {
             canvas.drawBitmap(wp, wallpaperMatrix, bitmapPaint)
-            if (!isDaylight) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), nightDimPaint)
+            if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
         }
-        // The built-in night backdrop gradient is already dark; it gets no extra dimming
         shapePaint.shader = if (isDaylight) dayBackdropShader else nightBackdropShader
         shapePaint.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shapePaint)
         shapePaint.shader = null
+        // The built-in night backdrop gradient is already dark; only golden and twilight tint it
+        if (tinted && lightPhase != DaylightPhase.NIGHT) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
+        }
     }
 
     private fun drawSunLayer(
@@ -740,6 +766,10 @@ class CssWeatherOverlayRenderer(
         if (strength <= 0.005f) return
         val moonX = 46f * density
         val moonY = 54f * density
+        ensureMoonDisc()
+        // A thin moon barely lights the sky: less glow, and the stars around it stay visible
+        val moonLight = wantedMoonPhase.illumination
+        val glowScale = 0.22f + 0.78f * moonLight
 
         // Stationary pinpoint stars with gentle breathing opacity
         if (starBitmaps.all { it != null && !it.isRecycled }) {
@@ -752,7 +782,7 @@ class CssWeatherOverlayRenderer(
                 val verticalFade = 1f - CloudBitmapBaker.smoothstep(0.34f, 0.60f, star.yFrac)
                 // The moon's glare drowns out the stars around it
                 val moonDistDp = hypot(sx - moonX, sy - moonY) / density
-                val moonGlare = CloudBitmapBaker.smoothstep(55f, 150f, moonDistDp)
+                val moonGlare = 1f - (1f - CloudBitmapBaker.smoothstep(55f, 150f, moonDistDp)) * moonLight
                 val alpha = (twinkle * star.magnitude * verticalFade * moonGlare * strength * 225f)
                     .roundToInt()
                     .coerceIn(0, 255)
@@ -769,7 +799,7 @@ class CssWeatherOverlayRenderer(
 
         // Top-left moon: screened glow (light, not haze), then the opaque lunar disc. The moon
         // does not pulse; only the stars twinkle.
-        screenPaint.alpha = (255f * strength).roundToInt().coerceIn(0, 255)
+        screenPaint.alpha = (255f * strength * glowScale).roundToInt().coerceIn(0, 255)
         screenPaint.shader = moonGlowOuterShader
         canvas.drawCircle(moonX, moonY, MOON_GLOW_RADIUS_DP * density, screenPaint)
         screenPaint.shader = moonCoronaShader
@@ -1415,6 +1445,7 @@ class CssWeatherOverlayRenderer(
             if (profile.includeLensHalos) flareGhostBitmaps.forEach(::prepareTexture)
         }
         if (profile.showMoonAndStars) {
+            ensureMoonDisc()
             prepareTexture(moonDiscBitmap)
             starBitmaps.forEach(::prepareTexture)
         }
@@ -1522,9 +1553,6 @@ class CssWeatherOverlayRenderer(
             }
         }
 
-        if (moonDiscBitmap == null || moonDiscBitmap?.isRecycled == true) {
-            moonDiscBitmap = bakeMoonBitmap()
-        }
         if (sunRayBitmap == null || sunRayBitmap?.isRecycled == true) {
             sunRayBitmap = bakeSunRayBitmap(warmAlpha = 52)
         }
@@ -1946,16 +1974,66 @@ class CssWeatherOverlayRenderer(
         return bmp
     }
 
+    private fun ensureMoonDisc() {
+        val phase = wantedMoonPhase
+        val current = moonDiscBitmap
+        if (current != null && !current.isRecycled && moonDiscPhase == phase) return
+        val albedo = moonAlbedoPixels ?: bakeMoonAlbedo().also { moonAlbedoPixels = it }
+        // The old bitmap is only dropped, never recycled: the RenderThread may still draw it
+        moonDiscBitmap = applyMoonPhase(albedo, phase)
+        moonDiscPhase = phase
+    }
+
+    /**
+     * Cuts [phase] from the full-moon [albedo]: the lit side keeps its pixels, past a soft
+     * terminator the disc fades to a faint, earthshine-lit grey instead of vanishing.
+     */
+    private fun applyMoonPhase(albedo: IntArray, phase: MoonPhase): Bitmap {
+        val size = MOON_TEXTURE_SIZE
+        val half = size * 0.5f
+        val discRadius = size * MOON_DISC_FRACTION
+        val terminatorCos = cos(phase.angleRadians).toFloat()
+        val waxingSide = phase.index <= MoonPhase.PHASE_COUNT / 2
+        // The terminator formula leaves a half-lit rim at the limb; a full moon has no terminator
+        val fullMoon = phase.index == MoonPhase.PHASE_COUNT / 2
+        val pixels = IntArray(size * size)
+        for (y in 0 until size) {
+            val dy = (y - half) / discRadius
+            val chord = sqrt((1f - dy * dy).coerceAtLeast(0f))
+            for (x in 0 until size) {
+                val src = albedo[y * size + x]
+                val a = Color.alpha(src)
+                if (a == 0) continue
+                val dxRaw = (x - half) / discRadius
+                // Seen from the south the moon is upside down, so its lit side swaps
+                val dx = if (phase.southern) -dxRaw else dxRaw
+                val edge = if (waxingSide) dx - terminatorCos * chord else -terminatorCos * chord - dx
+                val lit = if (fullMoon) 1f else {
+                    CloudBitmapBaker.smoothstep(-MOON_TERMINATOR_SOFTNESS, MOON_TERMINATOR_SOFTNESS, edge)
+                }
+                val shade = MOON_EARTHSHINE + (1f - MOON_EARTHSHINE) * lit
+                val alpha = a * (MOON_DARK_ALPHA + (1f - MOON_DARK_ALPHA) * lit)
+                pixels[y * size + x] = Color.argb(
+                    alpha.roundToInt().coerceIn(0, 255),
+                    (Color.red(src) * shade).roundToInt().coerceIn(0, 255),
+                    (Color.green(src) * shade).roundToInt().coerceIn(0, 255),
+                    (Color.blue(src) * shade).roundToInt().coerceIn(0, 255)
+                )
+            }
+        }
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+    }
+
     /**
      * Full moon disc: opaque, with a crisp limb, dark maria, brighter highlands and fine crater
      * grain, and only slight limb darkening (a full moon is lit almost evenly). The glow around
      * it is drawn separately with screened shaders.
      */
-    private fun bakeMoonBitmap(): Bitmap {
-        val size = 192
+    private fun bakeMoonAlbedo(): IntArray {
+        val size = MOON_TEXTURE_SIZE
         val pixels = IntArray(size * size)
         val half = size * 0.5f
-        val discRadius = size * 0.42f
+        val discRadius = size * MOON_DISC_FRACTION
 
         for (y in 0 until size) {
             val dy = (y - half) / discRadius
@@ -1984,7 +2062,7 @@ class CssWeatherOverlayRenderer(
                 pixels[y * size + x] = Color.argb((alpha * 255f).roundToInt(), red, green, blue)
             }
         }
-        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        return pixels
     }
 
     /**
@@ -2141,6 +2219,7 @@ class CssWeatherOverlayRenderer(
         }
         moonDiscBitmap.drop()
         moonDiscBitmap = null
+        moonDiscPhase = null
         sunRayBitmap.drop()
         sunRayBitmap = null
         for (style in 0 until FLARE_GHOST_STYLES) {
@@ -2189,8 +2268,29 @@ class CssWeatherOverlayRenderer(
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
 
+        private val FULL_MOON = MoonPhase(index = MoonPhase.PHASE_COUNT / 2, southern = false)
+        private const val MOON_TEXTURE_SIZE = 192
+        private const val MOON_DISC_FRACTION = 0.42f
+        /** Half-width of the terminator's soft edge, in disc radii. */
+        private const val MOON_TERMINATOR_SOFTNESS = 0.06f
+        /** Brightness and opacity left on the moon's dark side (earthshine). */
+        private const val MOON_EARTHSHINE = 0.16f
+        private const val MOON_DARK_ALPHA = 0.42f
+
         /** Light navy-black veil over the user's wallpaper at night (alpha 41/255 ≈ 16%). */
         val NIGHT_DIM_COLOR: Int = Color.argb(41, 6, 10, 24)
+        /** Warm amber veil of the golden hour (≈ 11%): warms and slightly lifts the image. */
+        val GOLDEN_TINT_COLOR: Int = Color.argb(28, 255, 156, 72)
+        /** Cool blue veil of the blue hour (≈ 14%): between day and the night dim. */
+        val TWILIGHT_TINT_COLOR: Int = Color.argb(36, 40, 50, 110)
+
+        /** Veil over the wallpaper for [phase]; part of the clip and still-frame keys. */
+        fun lightTintColor(phase: DaylightPhase): Int = when (phase) {
+            DaylightPhase.DAY -> Color.TRANSPARENT
+            DaylightPhase.GOLDEN -> GOLDEN_TINT_COLOR
+            DaylightPhase.TWILIGHT -> TWILIGHT_TINT_COLOR
+            DaylightPhase.NIGHT -> NIGHT_DIM_COLOR
+        }
         const val MIN_WALLPAPER_SCALE = 1f
         const val MAX_WALLPAPER_SCALE = 3.5f
 
