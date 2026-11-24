@@ -177,6 +177,20 @@ class CssWeatherOverlayRenderer(
     private val lensCanvasMatrix = Matrix()
     private val lensLocalMatrix = Matrix()
     private val drawMatrixInverse = Matrix()
+    /**
+     * What the beads show when the effect has clouds: the lit viewport wallpaper, the night tint
+     * and the clouds, at [LENS_SCENE_SCALE] (a drop shrinks it anyway). Two buffers, so the one
+     * redrawn is never the one the last frame read; [lensScene] is the current one (null = the
+     * lens reads the plain viewport wallpaper).
+     */
+    private val lensSceneBitmaps = arrayOfNulls<Bitmap>(2)
+    private val lensSceneShaders = arrayOfNulls<BitmapShader>(2)
+    private var lensSceneIndex: Int = 0
+    private var lensScene: Bitmap? = null
+    private var lensSceneViewport: Bitmap? = null
+    private var lensSceneTime: Float = Float.NaN
+    private var lensSceneFlash: Float = 0f
+    private val lensSceneCanvas = Canvas()
     /** Light phase of the frame, so the lens gets the same light as the scene around it. */
     private var frameLightPhase: DaylightPhase = DaylightPhase.DAY
     private var snowFlakeDayBitmap: Bitmap? = null
@@ -567,6 +581,7 @@ class CssWeatherOverlayRenderer(
         val hailTotal = (profile.hailCount * particleScale).roundToInt()
         val glassFlakeTotal = (profile.glassFlakeCount * particleScale).roundToInt()
 
+        var nightAmbienceAlpha = 0
         // Stationary celestial sky elements (moon & stars remain fixed without parallax sway)
         if (profile.showMoonAndStars) {
             drawMoonAndStarsLayer(
@@ -581,7 +596,8 @@ class CssWeatherOverlayRenderer(
         } else if (!isDaylight && profile.fogBandCount == 0) {
             // Subtle nocturnal upper-sky tint for overcast, rain, storm, and snow at night
             shapePaint.shader = nightSkyAmbienceShader
-            shapePaint.alpha = (255f * effectAlpha * (0.60f + 0.40f * cfg.intensity)).roundToInt().coerceIn(0, 255)
+            nightAmbienceAlpha = (255f * effectAlpha * (0.60f + 0.40f * cfg.intensity)).roundToInt().coerceIn(0, 255)
+            shapePaint.alpha = nightAmbienceAlpha
             // The gradient is fully transparent below NIGHT_AMBIENCE_END of the height; skip those pixels
             canvas.drawRect(0f, 0f, safeW.toFloat(), safeH * NIGHT_AMBIENCE_END, shapePaint)
             shapePaint.shader = null
@@ -607,6 +623,7 @@ class CssWeatherOverlayRenderer(
         val lightningAlpha = effectAlpha * (0.55f + 0.45f * cfg.intensity)
         val flicker = if (profile.showLightning && lightningAlpha > 0.01f) lightningFlicker(t) else 0f
         val flashStrength = flicker * lightningAlpha
+        val cloudAlpha = effectAlpha * (0.55f + 0.45f * cfg.intensity)
         if (profile.cloudLayers.isNotEmpty()) {
             drawCloudLayers(
                 canvas = canvas,
@@ -614,7 +631,7 @@ class CssWeatherOverlayRenderer(
                 height = safeH,
                 t = t,
                 layers = profile.cloudLayers,
-                alphaScale = effectAlpha * (0.55f + 0.45f * cfg.intensity),
+                alphaScale = cloudAlpha,
                 isDaylight = isDaylight,
                 driftScale = profile.cloudDriftScale,
                 flash = flashStrength
@@ -741,7 +758,25 @@ class CssWeatherOverlayRenderer(
 
         canvas.restore()
 
-        // 5. Drops on the glass: fixed to the screen, outside the parallax sway
+        // 5. Drops on the glass: fixed to the screen, outside the parallax sway. With clouds
+        // behind them the beads show those too, not only the wallpaper.
+        lensScene = if ((glassDropTotal > 0 || glassFlakeTotal > 0) && profile.cloudLayers.isNotEmpty()) {
+            refreshLensScene(
+                width = safeW,
+                height = safeH,
+                t = t,
+                profile = profile,
+                cloudAlpha = cloudAlpha,
+                isDaylight = isDaylight,
+                flash = flashStrength,
+                nightAmbienceAlpha = nightAmbienceAlpha,
+                pxScale = pxScale,
+                pxTx = pxTx,
+                pxTy = pxTy
+            )
+        } else {
+            null
+        }
         if (glassDropTotal > 0) {
             drawGlassDrops(
                 canvas = canvas,
@@ -1737,27 +1772,117 @@ class CssWeatherOverlayRenderer(
         val outline = glassDropOutlines[shape] ?: return
         if (overrideTransformActive) return
         val viewport = viewportWallpaperBitmap?.takeUnless { it.isRecycled } ?: return
-        if (lensSource !== viewport) {
-            lensShader = BitmapShader(viewport, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            lensSource = viewport
+        val scene = lensScene?.takeUnless { it.isRecycled }
+        val shader = if (scene != null) {
+            lensSceneShaders[lensSceneIndex] ?: return
+        } else {
+            if (lensSource !== viewport) {
+                lensShader = BitmapShader(viewport, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                lensSource = viewport
+            }
+            lensShader ?: return
         }
-        val shader = lensShader ?: return
         if (!drawMatrix.invert(drawMatrixInverse)) return
-        // Wallpaper point -> screen: around the looked-at spot, shrunk and inverted onto the bead
+        // Scene bitmap -> screen size, then around the looked-at spot, shrunk and inverted onto
+        // the bead
+        if (scene != null) {
+            lensLocalMatrix.setScale(1f / LENS_SCENE_SCALE, 1f / LENS_SCENE_SCALE)
+        } else {
+            lensLocalMatrix.reset()
+        }
         lensCanvasMatrix.setTranslate(-x, -(y - halfH * LENS_LOOK_UP))
         lensCanvasMatrix.postScale(-1f / LENS_FIELD, -1f / LENS_FIELD)
         lensCanvasMatrix.postTranslate(x, y)
+        lensLocalMatrix.postConcat(lensCanvasMatrix)
         // The outline is drawn in the bead texture's coordinates, so is the shader
-        lensLocalMatrix.set(lensCanvasMatrix)
         lensLocalMatrix.postConcat(drawMatrixInverse)
         shader.setLocalMatrix(lensLocalMatrix)
         lensPaint.shader = shader
-        lensPaint.colorFilter = cutoutPaint(frameLightPhase, filtered = true).colorFilter
+        // The scene already has the light the wallpaper got; the plain wallpaper gets it here
+        lensPaint.colorFilter = if (scene != null) null else cutoutPaint(frameLightPhase, filtered = true).colorFilter
         lensPaint.alpha = (alpha * LENS_OPACITY).roundToInt().coerceIn(0, 255)
         canvas.save()
         canvas.concat(drawMatrix)
         canvas.drawPath(outline, lensPaint)
         canvas.restore()
+    }
+
+    /**
+     * Redraws the scene the beads show ([lensSceneBitmaps]) when it is older than
+     * [LENS_SCENE_INTERVAL_SEC], every frame while lightning lights the clouds, and when the
+     * viewport wallpaper changes: the lit wallpaper, the night tint and the clouds with the
+     * frame's parallax sway, as the frame draws them behind the subject. Returns null (the lens
+     * then reads the plain wallpaper) during a pinch or without a viewport wallpaper.
+     */
+    private fun refreshLensScene(
+        width: Int,
+        height: Int,
+        t: Float,
+        profile: EffectRenderProfile,
+        cloudAlpha: Float,
+        isDaylight: Boolean,
+        flash: Float,
+        nightAmbienceAlpha: Int,
+        pxScale: Float,
+        pxTx: Float,
+        pxTy: Float
+    ): Bitmap? {
+        if (overrideTransformActive) return null
+        val viewport = viewportWallpaperBitmap?.takeUnless { it.isRecycled } ?: return null
+        val current = lensScene?.takeUnless { it.isRecycled }
+        val age = t - lensSceneTime
+        if (current != null && lensSceneViewport === viewport && age >= 0f &&
+            age < LENS_SCENE_INTERVAL_SEC && flash < 0.02f && lensSceneFlash < 0.02f
+        ) {
+            return current
+        }
+
+        val w = ceil(width * LENS_SCENE_SCALE).toInt().coerceAtLeast(1)
+        val h = ceil(height * LENS_SCENE_SCALE).toInt().coerceAtLeast(1)
+        val index = 1 - lensSceneIndex
+        var bmp = lensSceneBitmaps[index]
+        if (bmp == null || bmp.isRecycled || bmp.width != w || bmp.height != h) {
+            // A replaced buffer is only dropped: an earlier frame may still read it
+            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            lensSceneBitmaps[index] = bmp
+            lensSceneShaders[index] = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        // Also marks the pixels as changed, so the hardware canvas uploads them again
+        bmp.eraseColor(Color.BLACK)
+        val c = lensSceneCanvas
+        c.setBitmap(bmp)
+        c.save()
+        c.scale(w / width.toFloat(), h / height.toFloat())
+        c.drawBitmap(viewport, 0f, 0f, cutoutPaint(frameLightPhase, filtered = true))
+        if (nightAmbienceAlpha > 0) {
+            shapePaint.shader = nightSkyAmbienceShader
+            shapePaint.alpha = nightAmbienceAlpha
+            c.drawRect(0f, 0f, width.toFloat(), height * NIGHT_AMBIENCE_END, shapePaint)
+            shapePaint.shader = null
+            shapePaint.alpha = 255
+        }
+        c.translate(width * 0.5f + pxTx, height * 0.5f + pxTy)
+        c.scale(pxScale, pxScale)
+        c.translate(-width * 0.5f, -height * 0.5f)
+        drawCloudLayers(
+            canvas = c,
+            width = width,
+            height = height,
+            t = t,
+            layers = profile.cloudLayers,
+            alphaScale = cloudAlpha,
+            isDaylight = isDaylight,
+            driftScale = profile.cloudDriftScale,
+            flash = flash
+        )
+        c.restore()
+        c.setBitmap(null)
+
+        lensSceneIndex = index
+        lensSceneViewport = viewport
+        lensSceneTime = t
+        lensSceneFlash = flash
+        return bmp
     }
 
     /**
@@ -3014,6 +3139,14 @@ class CssWeatherOverlayRenderer(
         }
         lensShader = null
         lensSource = null
+        lensSceneBitmaps.forEachIndexed { i, bmp ->
+            bmp.drop()
+            lensSceneBitmaps[i] = null
+            lensSceneShaders[i] = null
+        }
+        lensScene = null
+        lensSceneViewport = null
+        lensSceneTime = Float.NaN
         snowPileBitmap.drop()
         snowPileBitmap = null
         heatStripBitmap.drop()
@@ -3086,6 +3219,10 @@ class CssWeatherOverlayRenderer(
         /** The patch is centred this many bead half-heights above the bead. */
         private const val LENS_LOOK_UP = 1.2f
         private const val LENS_OPACITY = 0.92f
+        /** Resolution of the scene the beads show when there are clouds (a drop shrinks it). */
+        private const val LENS_SCENE_SCALE = 0.25f
+        /** Clouds drift slowly: the beads' scene is redrawn this often (seconds). */
+        private const val LENS_SCENE_INTERVAL_SEC = 0.25f
 
         /** The classic sun corner (glow shaders are made there) and the three slots' places. */
         private const val SUN_BASE_X = 0.08f
