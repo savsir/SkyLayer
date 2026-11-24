@@ -24,6 +24,7 @@ import com.savsir.skylayer.domain.model.DaylightPhase
 import com.savsir.skylayer.domain.model.EffectLevels
 import com.savsir.skylayer.domain.model.MoonPhase
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.SunPosition
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherLevels
 import java.util.concurrent.Executors
@@ -216,6 +217,10 @@ class CssWeatherOverlayRenderer(
     private var heatStripSource: Bitmap? = null
     private var heatStripTop: Int = 0
     private val heatMeshVerts = FloatArray((HEAT_MESH_COLS + 1) * (HEAT_MESH_ROWS + 1) * 2)
+    /** Where the sun stands in the frame (null: the classic upper-left corner). */
+    private var frameSunPosition: SunPosition? = null
+    /** A meteor shower night: several extra meteor lanes streaming from one radiant. */
+    private var frameMeteorShower: Boolean = false
     /** Moonlight on the cloud edges facing the moon (0 = none): partly cloudy, moonlit nights. */
     private var frameSilverLining: Float = 0f
     private val silverTintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -415,6 +420,8 @@ class CssWeatherOverlayRenderer(
         val effectLevels = if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
         val lightPhase = if (usePreviewOverride) snapshot.studioPreviewDaylightPhase else snapshot.activeDaylightPhase
         frameLightPhase = lightPhase
+        frameSunPosition = if (usePreviewOverride) snapshot.studioPreviewSunPosition else snapshot.activeSunPosition
+        frameMeteorShower = if (usePreviewOverride) snapshot.studioPreviewMeteorShower else snapshot.activeMeteorShower
         frameFrostLevel = effectLevels.frost
         frameDustLevel = effectLevels.dust
         frameWeatherLight = effectType
@@ -1216,8 +1223,12 @@ class CssWeatherOverlayRenderer(
     ) {
         if (strength <= 0.005f) return
         val minDim = minOf(width, height).toFloat()
-        val sunX = width * 0.08f
-        val sunY = height * 0.03f
+        // The glow and flare shaders are made for the classic corner; shift them to the sun
+        val baseX = width * SUN_BASE_X
+        val baseY = height * SUN_BASE_Y
+        val (sunXFrac, sunYFrac) = sunPlaceFor(frameSunPosition)
+        val sunX = width * sunXFrac
+        val sunY = height * sunYFrac
 
         // Slowly rotating sun-rays fanning out across the full screen. A single layer: the former
         // counter-rotating second layer cost one more full-screen blend per frame.
@@ -1242,25 +1253,40 @@ class CssWeatherOverlayRenderer(
         canvas.save()
         canvas.translate(sunX, sunY)
         canvas.scale(pulse, pulse)
-        canvas.translate(-sunX, -sunY)
+        canvas.translate(-baseX, -baseY)
         // Screened, the glow brightens the sky like real light instead of fogging it white
         screenPaint.shader = sunGlowShader
         screenPaint.alpha = ((0.92f + 0.08f * (pulse - 1f) / 0.06f) * 255f * strength).roundToInt().coerceIn(0, 255)
-        canvas.drawCircle(sunX, sunY, glowRadius / pulse, screenPaint)
+        canvas.drawCircle(baseX, baseY, glowRadius / pulse, screenPaint)
         canvas.restore()
         screenPaint.shader = null
         screenPaint.alpha = 255
 
         // Soft CSS-style subtle optical lens flare near upper-left sun glow (feathered to 0, no hard rings)
         if (includeHalos) {
-            val flareX = sunX + width * 0.14f
+            // The flare sits a little off the sun towards the middle of the screen
+            val towardsMiddle = ((width * 0.5f - sunX) / (width * 0.5f)).coerceIn(-1f, 1f)
+            val flareX = sunX + width * 0.14f * towardsMiddle
             val flareY = sunY + height * 0.085f
+            val baseFlareX = baseX + width * 0.14f
+            val baseFlareY = baseY + height * 0.085f
+            canvas.save()
+            canvas.translate(flareX - baseFlareX, flareY - baseFlareY)
             shapePaint.shader = lensFlareShader
             shapePaint.alpha = (255f * strength).roundToInt().coerceIn(0, 255)
-            canvas.drawCircle(flareX, flareY, 22f * density, shapePaint)
+            canvas.drawCircle(baseFlareX, baseFlareY, 22f * density, shapePaint)
+            canvas.restore()
             shapePaint.shader = null
             drawLensFlareGhosts(canvas, width, height, sunX, sunY, strength, pulse)
         }
+    }
+
+    /** Screen place (fractions of width and height) of the sun for [position]. */
+    private fun sunPlaceFor(position: SunPosition?): Pair<Float, Float> = when {
+        position == null -> SUN_BASE_X to SUN_BASE_Y
+        position.slot == SunPosition.MIDDAY -> 0.5f to SUN_HIGH_Y
+        position.onLeft -> SUN_LOW_SIDE_X to SUN_LOW_Y
+        else -> 1f - SUN_LOW_SIDE_X to SUN_LOW_Y
     }
 
     /**
@@ -1308,7 +1334,8 @@ class CssWeatherOverlayRenderer(
         val moonY = MOON_Y_DP * density
         ensureMoonDisc()
         // A thin moon barely lights the sky: less glow, and the stars around it stay visible
-        val moonLight = wantedMoonPhase.illumination
+        // In the earth's shadow the moon only glows a dim red: hardly any glare
+        val moonLight = if (wantedMoonPhase.eclipsed) ECLIPSE_MOON_LIGHT else wantedMoonPhase.illumination
         val glowScale = 0.22f + 0.78f * moonLight
 
         // Stationary pinpoint stars with gentle breathing opacity
@@ -1335,7 +1362,21 @@ class CssWeatherOverlayRenderer(
             }
             particlePaint.alpha = 255
         }
-        if (showShootingStars) drawShootingStar(canvas, width, height, t, strength)
+        if (showShootingStars) {
+            drawShootingStar(canvas, width, height, t, strength)
+            if (frameMeteorShower) {
+                // Shower night: more lanes, all streaming away from one radiant above the screen
+                for (lane in 1..METEOR_SHOWER_LANES) {
+                    drawShootingStar(
+                        canvas, width, height, t + lane * 1.37f, strength,
+                        slotSeconds = METEOR_SHOWER_SLOT_SECONDS,
+                        chance = METEOR_SHOWER_CHANCE,
+                        salt = lane,
+                        fromRadiant = true
+                    )
+                }
+            }
+        }
 
         // Top-left moon: screened glow (light, not haze), then the opaque lunar disc. The moon
         // does not pulse; only the stars twinkle.
@@ -1361,21 +1402,40 @@ class CssWeatherOverlayRenderer(
      * Now and then a meteor: in each [METEOR_SLOT_SECONDS] slot there is a chance of one short
      * streak that crosses part of the upper sky, brightening and fading as it burns up.
      */
-    private fun drawShootingStar(canvas: Canvas, width: Int, height: Int, t: Float, strength: Float) {
+    private fun drawShootingStar(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        t: Float,
+        strength: Float,
+        slotSeconds: Float = METEOR_SLOT_SECONDS,
+        chance: Float = METEOR_CHANCE,
+        /** Separates the random draws of several lanes. */
+        salt: Int = 0,
+        /** Shower meteors all point away from one radiant, as their trails do in the real sky. */
+        fromRadiant: Boolean = false
+    ) {
         val needle = rainNeedleDayBitmap ?: return
         if (needle.isRecycled) return
-        val slot = floor(t / METEOR_SLOT_SECONDS).toInt()
-        if (pseudoRand(slot, 811) > METEOR_CHANCE) return
-        val start = 0.8f + pseudoRand(slot, 823) * (METEOR_SLOT_SECONDS - 0.8f - METEOR_SECONDS)
-        val age = t - slot * METEOR_SLOT_SECONDS - start
+        val slot = floor(t / slotSeconds).toInt()
+        val seed = slot + salt * 100_003
+        if (pseudoRand(seed, 811) > chance) return
+        val start = 0.8f + pseudoRand(seed, 823) * (slotSeconds - 0.8f - METEOR_SECONDS).coerceAtLeast(0f)
+        val age = t - slot * slotSeconds - start
         if (age < 0f || age > METEOR_SECONDS) return
 
         val k = age / METEOR_SECONDS
-        val descentDeg = 22f + pseudoRand(slot, 877) * 18f
-        val thetaDeg = if (pseudoRand(slot, 857) < 0.5f) descentDeg else 180f - descentDeg
+        val startX = width * (0.18f + 0.64f * pseudoRand(seed, 881))
+        val startY = height * (0.05f + 0.20f * pseudoRand(seed, 887))
+        val thetaDeg = if (fromRadiant) {
+            Math.toDegrees(
+                kotlin.math.atan2((startY - height * METEOR_RADIANT_Y).toDouble(), (startX - width * METEOR_RADIANT_X).toDouble())
+            ).toFloat()
+        } else {
+            val descentDeg = 22f + pseudoRand(seed, 877) * 18f
+            if (pseudoRand(seed, 857) < 0.5f) descentDeg else 180f - descentDeg
+        }
         val theta = Math.toRadians(thetaDeg.toDouble())
-        val startX = width * (0.18f + 0.64f * pseudoRand(slot, 881))
-        val startY = height * (0.05f + 0.20f * pseudoRand(slot, 887))
         val travel = width * 0.45f
         val headX = startX + cos(theta).toFloat() * travel * k
         val headY = startY + sin(theta).toFloat() * travel * k
@@ -2297,8 +2357,8 @@ class CssWeatherOverlayRenderer(
             Shader.TileMode.CLAMP
         )
 
-        val sunX = width * 0.08f
-        val sunY = height * 0.03f
+        val sunX = width * SUN_BASE_X
+        val sunY = height * SUN_BASE_Y
         val glowR = minDim * 0.62f
         sunGlowShader = RadialGradient(
             sunX, sunY, glowR,
@@ -2738,11 +2798,13 @@ class CssWeatherOverlayRenderer(
                 }
                 val shade = MOON_EARTHSHINE + (1f - MOON_EARTHSHINE) * lit
                 val alpha = a * (MOON_DARK_ALPHA + (1f - MOON_DARK_ALPHA) * lit)
+                // Eclipsed: lit only by sunlight bent through the earth's air, a dim copper red
+                val (kr, kg, kb) = if (phase.eclipsed) ECLIPSE_TINT else NO_TINT
                 pixels[y * size + x] = Color.argb(
                     alpha.roundToInt().coerceIn(0, 255),
-                    (Color.red(src) * shade).roundToInt().coerceIn(0, 255),
-                    (Color.green(src) * shade).roundToInt().coerceIn(0, 255),
-                    (Color.blue(src) * shade).roundToInt().coerceIn(0, 255)
+                    (Color.red(src) * shade * kr).roundToInt().coerceIn(0, 255),
+                    (Color.green(src) * shade * kg).roundToInt().coerceIn(0, 255),
+                    (Color.blue(src) * shade * kb).roundToInt().coerceIn(0, 255)
                 )
             }
         }
@@ -3024,6 +3086,25 @@ class CssWeatherOverlayRenderer(
         /** The patch is centred this many bead half-heights above the bead. */
         private const val LENS_LOOK_UP = 1.2f
         private const val LENS_OPACITY = 0.92f
+
+        /** The classic sun corner (glow shaders are made there) and the three slots' places. */
+        private const val SUN_BASE_X = 0.08f
+        private const val SUN_BASE_Y = 0.03f
+        private const val SUN_LOW_SIDE_X = 0.12f
+        private const val SUN_LOW_Y = 0.11f
+        private const val SUN_HIGH_Y = 0.015f
+
+        /** Meteor shower nights: extra lanes, how often each fires, where the radiant is. */
+        private const val METEOR_SHOWER_LANES = 3
+        private const val METEOR_SHOWER_SLOT_SECONDS = 3.4f
+        private const val METEOR_SHOWER_CHANCE = 0.75f
+        private const val METEOR_RADIANT_X = 0.72f
+        private const val METEOR_RADIANT_Y = -0.18f
+
+        /** Total lunar eclipse: the moon's color multipliers and how little light it gives. */
+        private val ECLIPSE_TINT = Triple(0.95f, 0.42f, 0.28f)
+        private val NO_TINT = Triple(1f, 1f, 1f)
+        private const val ECLIPSE_MOON_LIGHT = 0.15f
 
         /** Where the moon is drawn (see drawMoonAndStarsLayer). */
         private const val MOON_X_DP = 46f

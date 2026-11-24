@@ -156,6 +156,27 @@ data class WeatherState(
         return nowMillis + SkyClock.untilNextBoundary(elapsedSinceSunrise, daylightSpan)
     }
 
+    /** Where the sun stands at [nowMillis]; midday without sunrise/sunset data. */
+    fun sunPositionAt(nowMillis: Long = System.currentTimeMillis()): SunPosition {
+        val southern = (latitude ?: 0.0) < 0.0
+        val sunrise = sunriseEpochMillis
+        val sunset = sunsetEpochMillis
+        if (sunrise == null || sunset == null || sunset <= sunrise) return SunPosition(SunPosition.MIDDAY, southern)
+        val daylightSpan = (sunset - sunrise).coerceIn(0L, SkyClock.DAY_MS)
+        val elapsed = ((nowMillis - sunrise) % SkyClock.DAY_MS + SkyClock.DAY_MS) % SkyClock.DAY_MS
+        return SunPosition(SunPosition.slotFor(elapsed.coerceAtMost(daylightSpan - 1), daylightSpan), southern)
+    }
+
+    /** When [sunPositionAt] changes slot next (only by day), or null. */
+    fun nextSunSlotChangeAt(nowMillis: Long = System.currentTimeMillis()): Long? {
+        val sunrise = sunriseEpochMillis ?: return null
+        val sunset = sunsetEpochMillis ?: return null
+        if (sunset <= sunrise) return null
+        val daylightSpan = (sunset - sunrise).coerceIn(0L, SkyClock.DAY_MS)
+        val elapsed = ((nowMillis - sunrise) % SkyClock.DAY_MS + SkyClock.DAY_MS) % SkyClock.DAY_MS
+        return SunPosition.untilNextSlot(elapsed, daylightSpan)?.let { nowMillis + it }
+    }
+
     fun resolveEffectType(nowMillis: Long = System.currentTimeMillis()): WeatherEffectType {
         val daylightNow = isDaylightAt(nowMillis)
         return when (effectType) {
@@ -259,8 +280,33 @@ data class SkyLayerSnapshot(
 
     private fun moonPhaseFor(effect: WeatherEffectType, isDay: Boolean): MoonPhase? {
         val moonUp = !isDay && (effect == WeatherEffectType.CLEAR_NIGHT || effect == WeatherEffectType.PARTLY_CLOUDY)
-        return if (moonUp) MoonPhase.at(now, weather.latitude) else null
+        if (!moonUp) return null
+        return MoonPhase.at(now, weather.latitude).copy(eclipsed = SkyCalendar.isTotalLunarEclipseAt(now))
     }
+
+    /** The sun's place in the sky, or null for effects that do not show it (only its look matters). */
+    val activeSunPosition: SunPosition?
+        get() = sunPositionFor(activeEffectType, activeIsDaylight)
+
+    val studioPreviewSunPosition: SunPosition?
+        get() = sunPositionFor(studioPreviewEffectType, studioPreviewIsDaylight)
+
+    private fun sunPositionFor(effect: WeatherEffectType, isDay: Boolean): SunPosition? {
+        val sunUp = isDay && (effect == WeatherEffectType.CLEAR_DAY || effect == WeatherEffectType.PARTLY_CLOUDY)
+        if (!sunUp) return null
+        // A day forced by the Studio's day/night test at night has no real sun position: midday
+        return if (weather.isDaylightAt(now)) weather.sunPositionAt(now) else SunPosition(SunPosition.MIDDAY, (weather.latitude ?: 0.0) < 0.0)
+    }
+
+    /** A meteor shower night under a clear night sky: many more shooting stars. */
+    val activeMeteorShower: Boolean
+        get() = meteorShowerFor(activeEffectType)
+
+    val studioPreviewMeteorShower: Boolean
+        get() = meteorShowerFor(studioPreviewEffectType)
+
+    private fun meteorShowerFor(effect: WeatherEffectType): Boolean =
+        effect == WeatherEffectType.CLEAR_NIGHT && SkyCalendar.isMeteorShowerNight(now)
 
     /** Levels of [activeEffectType]; fields it does not draw are neutral (see [EffectLevels.relevantTo]). */
     val activeEffectLevels: EffectLevels

@@ -2,15 +2,19 @@ package com.savsir.skylayer
 
 import com.savsir.skylayer.domain.model.DaylightPhase
 import com.savsir.skylayer.domain.model.MoonPhase
+import com.savsir.skylayer.domain.model.SkyCalendar
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.SunPosition
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.ZoneId
 
 class SkyLightTest {
 
@@ -83,6 +87,54 @@ class SkyLightTest {
         // Twilight and night darken every sky
         assertEquals(DaylightPhase.TWILIGHT, DaylightPhase.TWILIGHT.under(WeatherEffectType.RAIN))
         assertEquals(DaylightPhase.NIGHT, DaylightPhase.NIGHT.under(WeatherEffectType.SNOW))
+    }
+
+    @Test
+    fun `the sun moves through three slots and mirrors in the south`() {
+        val w = weather().copy(latitude = 41.0)
+        assertEquals(SunPosition.MORNING, w.sunPositionAt(sunrise + 2 * hour).slot)
+        assertEquals(SunPosition.MIDDAY, w.sunPositionAt(sunrise + 8 * hour).slot)
+        assertEquals(SunPosition.AFTERNOON, w.sunPositionAt(sunset - 2 * hour).slot)
+        assertTrue(w.sunPositionAt(sunrise + 2 * hour).onLeft)
+        assertFalse(w.sunPositionAt(sunset - 2 * hour).onLeft)
+        val south = w.copy(latitude = -34.0)
+        assertFalse(south.sunPositionAt(sunrise + 2 * hour).onLeft)
+        assertTrue(south.sunPositionAt(sunset - 2 * hour).onLeft)
+        // The slots change at a third and two thirds of the day; none at night
+        val third = 16 * hour / 3
+        assertEquals(sunrise + third, w.nextSunSlotChangeAt(sunrise + hour))
+        assertEquals(sunrise + 2 * third, w.nextSunSlotChangeAt(sunrise + third + hour))
+        assertNull(w.nextSunSlotChangeAt(sunset - hour))
+        assertNull(w.nextSunSlotChangeAt(sunset + 2 * hour))
+    }
+
+    @Test
+    fun `meteor showers on their nights only`() {
+        val zone = ZoneId.of("Europe/Istanbul")
+        fun at(iso: String) = java.time.LocalDateTime.parse(iso).atZone(zone).toInstant().toEpochMilli()
+        // Perseids: the nights of 11-14 August evening; the morning after belongs to that night
+        assertTrue(SkyCalendar.isMeteorShowerNight(at("2026-08-12T23:30"), zone))
+        assertTrue(SkyCalendar.isMeteorShowerNight(at("2026-08-13T03:00"), zone))
+        assertTrue(SkyCalendar.isMeteorShowerNight(at("2026-08-11T22:00"), zone))
+        assertFalse(SkyCalendar.isMeteorShowerNight(at("2026-08-16T22:00"), zone))
+        // Quadrantids just after New Year, but not New Year's Eve
+        assertTrue(SkyCalendar.isMeteorShowerNight(at("2027-01-02T23:00"), zone))
+        assertFalse(SkyCalendar.isMeteorShowerNight(at("2026-12-31T23:00"), zone))
+        assertFalse(SkyCalendar.isMeteorShowerNight(at("2026-07-01T23:00"), zone))
+        // The night changes at the next local noon
+        assertEquals(at("2026-08-13T12:00"), SkyCalendar.nextNightChangeAt(at("2026-08-13T03:00"), zone))
+    }
+
+    @Test
+    fun `the moon turns red only during totality`() {
+        val mid = Instant.parse("2028-12-31T16:52:00Z").toEpochMilli()
+        assertTrue(SkyCalendar.isTotalLunarEclipseAt(mid))
+        assertTrue(SkyCalendar.isTotalLunarEclipseAt(mid + 20 * minute))
+        assertFalse(SkyCalendar.isTotalLunarEclipseAt(mid + 2 * hour))
+        val before = mid - 3 * hour
+        assertEquals(mid - 30 * minute, SkyCalendar.nextEclipseChangeAt(before))
+        // Total eclipses happen at full moon; the mean phase must agree
+        assertEquals(4, MoonPhase.at(mid, 41.0).index)
     }
 
     @Test

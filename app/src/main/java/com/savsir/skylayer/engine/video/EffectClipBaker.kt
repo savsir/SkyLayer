@@ -299,6 +299,9 @@ internal class EffectClipBaker(
                 CssWeatherOverlayRenderer.lightTintColor(snapshot.activeDaylightPhase),
                 // Null whenever the effect shows no moon, so only clear nights split on it
                 snapshot.activeMoonPhase,
+                // The sun's slot through the day, and meteor shower nights
+                snapshot.activeSunPosition,
+                snapshot.activeMeteorShower,
                 // Coarse, sticky levels only (WeatherLevels): a few km/h or percent more between
                 // syncs keeps the clip; fields the effect does not draw are already neutral
                 snapshot.activeEffectLevels,

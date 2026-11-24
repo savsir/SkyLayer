@@ -22,6 +22,7 @@ import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.domain.model.MoonPhase
+import com.savsir.skylayer.domain.model.SkyCalendar
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherState
@@ -209,7 +210,14 @@ class SkyLayerWallpaperService : WallpaperService() {
                         val now = System.currentTimeMillis()
                         val nextLight = snapshot.weather.nextLightChangeAt(now)
                         val nextMoon = MoonPhase.nextChangeAt(now)
-                        val nextChange = listOfNotNull(nextLight, nextMoon, snapshot.weather.afterRainEndsAt(now)).min()
+                        val nextChange = listOfNotNull(
+                            nextLight,
+                            nextMoon,
+                            snapshot.weather.afterRainEndsAt(now),
+                            snapshot.weather.nextSunSlotChangeAt(now),
+                            SkyCalendar.nextNightChangeAt(now),
+                            SkyCalendar.nextEclipseChangeAt(now)
+                        ).min()
                         delay((nextChange - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
                         canvasEngine.requestRender()
                         videoPresenter?.onClockChanged()
