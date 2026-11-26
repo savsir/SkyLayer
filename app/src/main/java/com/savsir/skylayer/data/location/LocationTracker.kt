@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import com.savsir.skylayer.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
@@ -20,6 +21,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.coroutines.resume
+
+/**
+ * The name of the "Allow all the time" option as this device shows it on its permission page.
+ * Manufacturers and languages word it differently, so the in-app guidance uses the system's own
+ * label from API 30 on.
+ */
+fun backgroundLocationOptionLabel(context: Context): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val label = context.packageManager.backgroundPermissionOptionLabel.toString()
+        if (label.isNotBlank()) return label
+    }
+    return context.getString(R.string.sheet_location_background_allow)
+}
 
 data class ResolvedLocation(
     val latitude: Double,

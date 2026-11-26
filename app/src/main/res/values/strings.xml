@@ -103,6 +103,10 @@
     <string name="sheet_location_background_title">Update location in the background</string>
     <string name="sheet_location_background_desc">Without \"Allow all the time\" access, SkyLayer can only update your location while the app is open, and the wallpaper keeps showing the weather for the last known place.</string>
     <string name="sheet_location_background_allow">Allow all the time</string>
+    <!-- %1$s: the system's own name for the option, e.g. "Allow all the time" -->
+    <string name="sheet_location_background_hint">The button opens the location permission page. Choose \"%1$s\" there and come back.</string>
+    <string name="sheet_location_background_open">Open location permission</string>
+    <string name="location_background_settings_hint">Open Permissions › Location and choose \"%1$s\".</string>
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Settings</string>

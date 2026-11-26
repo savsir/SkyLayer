@@ -103,6 +103,9 @@
     <string name="sheet_location_background_title">Konumu arka planda güncelle</string>
     <string name="sheet_location_background_desc">\"Her zaman izin ver\" erişimi olmadan SkyLayer konumu yalnızca uygulama açıkken güncelleyebilir; duvar kağıdı son bilinen konumun hava durumunu göstermeye devam eder.</string>
     <string name="sheet_location_background_allow">Her zaman izin ver</string>
+    <string name="sheet_location_background_hint">Buton konum izni sayfasını açar. Orada \"%1$s\" seçeneğini işaretleyip geri dön.</string>
+    <string name="sheet_location_background_open">Konum iznini aç</string>
+    <string name="location_background_settings_hint">İzinler › Konum\'a gidip \"%1$s\" seçeneğini işaretle.</string>
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Ayarlar</string>

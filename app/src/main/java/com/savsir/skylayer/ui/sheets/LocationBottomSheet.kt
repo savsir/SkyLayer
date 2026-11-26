@@ -1,5 +1,6 @@
 package com.savsir.skylayer.ui.sheets
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,9 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
+import com.savsir.skylayer.data.location.backgroundLocationOptionLabel
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.UserSettings
@@ -69,6 +72,10 @@ fun LocationBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val localeTag = LocalConfiguration.current.locales[0]?.toLanguageTag() ?: "en"
     var selectedMode by remember(settings.locationMode) { mutableStateOf(settings.locationMode) }
+    val context = LocalContext.current
+    val backgroundOptionLabel = remember(localeTag) { backgroundLocationOptionLabel(context) }
+    // From API 30 the option is not in a dialog: the request opens the permission page instead
+    val opensSettingsPage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -165,6 +172,13 @@ fun LocationBottomSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (opensSettingsPage) {
+                        Text(
+                            text = stringResource(R.string.sheet_location_background_hint, backgroundOptionLabel),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     FilledTonalButton(
                         onClick = onRequestBackgroundLocationPermission,
                         modifier = Modifier.fillMaxWidth()
@@ -175,7 +189,13 @@ fun LocationBottomSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.size(8.dp))
-                        Text(text = stringResource(R.string.sheet_location_background_allow))
+                        Text(
+                            text = if (opensSettingsPage) {
+                                stringResource(R.string.sheet_location_background_open)
+                            } else {
+                                stringResource(R.string.sheet_location_background_allow)
+                            }
+                        )
                     }
                 }
             }

@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.savsir.skylayer.data.location.backgroundLocationOptionLabel
 import com.savsir.skylayer.engine.SkyLayerWallpaperService
 import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
 import com.savsir.skylayer.ui.studio.StudioScreen
@@ -56,6 +57,12 @@ class MainActivity : AppCompatActivity() {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         ) {
+            // App info has no direct link to the location page, so say where the option is
+            Toast.makeText(
+                this,
+                getString(R.string.location_background_settings_hint, backgroundLocationOptionLabel(this)),
+                Toast.LENGTH_LONG
+            ).show()
             openAppSettings()
         }
     }
