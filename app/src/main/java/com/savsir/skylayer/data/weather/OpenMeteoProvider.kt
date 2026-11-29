@@ -98,9 +98,10 @@ class OpenMeteoProvider(
             parameter(
                 "hourly",
                 "temperature_2m,weather_code,precipitation_probability,is_day," +
-                    "apparent_temperature,relative_humidity_2m,uv_index"
+                    "apparent_temperature,relative_humidity_2m,uv_index,pressure_msl,precipitation"
             )
-            parameter("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max")
+            parameter("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max," +
+                    "precipitation_sum")
             parameter("forecast_days", FORECAST_DAYS)
             parameter("timezone", "auto")
             parameter("timeformat", "unixtime")
@@ -121,7 +122,9 @@ class OpenMeteoProvider(
                     precipitationProbability = block.precipitationProbability.getOrNull(i)?.coerceIn(0, 100),
                     apparentTemperatureCelsius = block.apparentTemperature.getOrNull(i),
                     relativeHumidityPercent = block.relativeHumidity.getOrNull(i)?.coerceIn(0, 100),
-                    uvIndex = block.uvIndex.getOrNull(i)?.coerceAtLeast(0.0)
+                    uvIndex = block.uvIndex.getOrNull(i)?.coerceAtLeast(0.0),
+                    pressureHpa = block.pressureMsl.getOrNull(i),
+                    precipitationMm = block.precipitation.getOrNull(i)?.coerceAtLeast(0.0)
                 )
             }
         }.orEmpty()
@@ -137,7 +140,8 @@ class OpenMeteoProvider(
                     effectType = block.weatherCode.getOrNull(i)?.let { code ->
                         WeatherCodeMapper.fromWmoCode(wmoCode = code, isDaylight = true, windSpeedKmh = 0.0)
                     },
-                    precipitationProbabilityMax = block.precipitationProbabilityMax.getOrNull(i)?.coerceIn(0, 100)
+                    precipitationProbabilityMax = block.precipitationProbabilityMax.getOrNull(i)?.coerceIn(0, 100),
+                    precipitationSumMm = block.precipitationSum.getOrNull(i)?.coerceAtLeast(0.0)
                 )
             }
         }.orEmpty()
@@ -222,7 +226,9 @@ class OpenMeteoProvider(
         @SerialName("is_day") val isDay: List<Int?> = emptyList(),
         @SerialName("apparent_temperature") val apparentTemperature: List<Double?> = emptyList(),
         @SerialName("relative_humidity_2m") val relativeHumidity: List<Int?> = emptyList(),
-        @SerialName("uv_index") val uvIndex: List<Double?> = emptyList()
+        @SerialName("uv_index") val uvIndex: List<Double?> = emptyList(),
+        @SerialName("pressure_msl") val pressureMsl: List<Double?> = emptyList(),
+        val precipitation: List<Double?> = emptyList()
     )
 
     @Serializable
@@ -231,7 +237,8 @@ class OpenMeteoProvider(
         @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
         @SerialName("temperature_2m_max") val temperatureMax: List<Double?> = emptyList(),
         @SerialName("temperature_2m_min") val temperatureMin: List<Double?> = emptyList(),
-        @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Int?> = emptyList()
+        @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Int?> = emptyList(),
+        @SerialName("precipitation_sum") val precipitationSum: List<Double?> = emptyList()
     )
 
     @Serializable

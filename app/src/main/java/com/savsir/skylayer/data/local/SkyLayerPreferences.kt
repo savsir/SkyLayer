@@ -22,7 +22,10 @@ import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.PreviewDaylightMode
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.PrecipitationUnit
+import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
+import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WeatherEffectType
@@ -124,6 +127,9 @@ class SkyLayerPreferences(private val context: Context) {
         val MANUAL_LON = doublePreferencesKey("manual_lon")
         val SYNC_INTERVAL_MINUTES = longPreferencesKey("sync_interval_minutes")
         val TEMPERATURE_UNIT = stringPreferencesKey("temperature_unit")
+        val WIND_SPEED_UNIT = stringPreferencesKey("wind_speed_unit")
+        val PRESSURE_UNIT = stringPreferencesKey("pressure_unit")
+        val PRECIPITATION_UNIT = stringPreferencesKey("precipitation_unit")
         val EFFECT_DURATION_SECONDS = intPreferencesKey("effect_duration_seconds")
         val REPLAY_ON_HOME_RETURN = booleanPreferencesKey("replay_on_home_return")
         val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
@@ -187,6 +193,9 @@ class SkyLayerPreferences(private val context: Context) {
                     it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
                 } ?: SyncInterval.ONE_HOUR,
                 temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
+                windSpeedUnit = enumOrDefault(prefs[Keys.WIND_SPEED_UNIT], WindSpeedUnit.KMH),
+                pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
+                precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
                 effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
                 replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
             )
@@ -313,6 +322,9 @@ class SkyLayerPreferences(private val context: Context) {
                     it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
                 } ?: SyncInterval.ONE_HOUR,
                 temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
+                windSpeedUnit = enumOrDefault(prefs[Keys.WIND_SPEED_UNIT], WindSpeedUnit.KMH),
+                pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
+                precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
                 effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
                 replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
             )
@@ -334,6 +346,9 @@ class SkyLayerPreferences(private val context: Context) {
             }
             prefs[Keys.SYNC_INTERVAL_MINUTES] = updated.syncInterval.minutes
             prefs[Keys.TEMPERATURE_UNIT] = updated.temperatureUnit.name
+            prefs[Keys.WIND_SPEED_UNIT] = updated.windSpeedUnit.name
+            prefs[Keys.PRESSURE_UNIT] = updated.pressureUnit.name
+            prefs[Keys.PRECIPITATION_UNIT] = updated.precipitationUnit.name
             prefs[Keys.EFFECT_DURATION_SECONDS] = updated.effectDuration.seconds
             prefs[Keys.REPLAY_ON_HOME_RETURN] = updated.replayOnHomeReturn
         }

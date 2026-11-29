@@ -165,7 +165,6 @@
     <string name="widget_high_low">↑%1$s ↓%2$s</string>
     <string name="widget_today">Bugün</string>
     <string name="widget_now">Şimdi</string>
-    <string name="widget_wind_kmh">%1$d km/sa</string>
     <string name="widget_no_data">SkyLayer\'ı aç</string>
 
     <!-- Hava durumu ekranı (ana ekran) -->
@@ -214,4 +213,17 @@
         <item>Çok yüksek</item>
         <item>Aşırı</item>
     </string-array>
+    <string name="unit_wind_kmh">%1$s km/sa</string>
+    <string name="unit_wind_ms">%1$s m/sn</string>
+    <string name="unit_wind_mph">%1$s mph</string>
+    <string name="unit_wind_knots">%1$s kn</string>
+    <string name="unit_pressure_hpa">%1$s hPa</string>
+    <string name="unit_pressure_mmhg">%1$s mmHg</string>
+    <string name="unit_pressure_inhg">%1$s inHg</string>
+    <string name="unit_precip_mm">%1$s mm</string>
+    <string name="unit_precip_inch">%1$s inç</string>
+    <string name="home_pressure">Basınç</string>
+    <string name="settings_unit_wind_title">Rüzgâr</string>
+    <string name="settings_unit_pressure_title">Basınç</string>
+    <string name="settings_unit_precip_title">Yağış</string>
 </resources>

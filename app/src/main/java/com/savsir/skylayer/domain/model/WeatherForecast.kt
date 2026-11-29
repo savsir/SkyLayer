@@ -50,7 +50,11 @@ data class HourlyForecast(
     /** Relative humidity, 0–100; null when not given. */
     val relativeHumidityPercent: Int? = null,
     /** UV index; null when not given. */
-    val uvIndex: Double? = null
+    val uvIndex: Double? = null,
+    /** Sea-level pressure in hPa; null when not given. */
+    val pressureHpa: Double? = null,
+    /** Rain and snow water equivalent in this hour, in mm; null when not given. */
+    val precipitationMm: Double? = null
 )
 
 @Serializable
@@ -62,5 +66,7 @@ data class DailyForecast(
     /** The day's main weather (as by day); null in forecasts saved before it was fetched. */
     val effectType: WeatherEffectType? = null,
     /** Highest hourly chance of rain or snow in the day, 0–100; null when not given. */
-    val precipitationProbabilityMax: Int? = null
+    val precipitationProbabilityMax: Int? = null,
+    /** Total rain and snow water equivalent over the day, in mm; null when not given. */
+    val precipitationSumMm: Double? = null
 )

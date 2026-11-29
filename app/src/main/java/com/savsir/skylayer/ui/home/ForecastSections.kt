@@ -37,6 +37,7 @@ import com.savsir.skylayer.domain.model.HourlyForecast
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.ui.components.iconVector
+import com.savsir.skylayer.ui.format.UnitFormat
 
 @Composable
 internal fun SectionTitle(text: String) {
@@ -72,7 +73,7 @@ internal fun HourlyStrip(
                     label = if (isNow) stringResource(R.string.widget_now) else formats.time(hour.timeMillis),
                     // The current hour shows the live reading, like the rest of the screen
                     effect = if (isNow && liveEffect != null) liveEffect else hour.effectType,
-                    temperature = formatTemperature(
+                    temperature = UnitFormat.temperature(
                         if (isNow && liveTemperature != null) liveTemperature else hour.temperatureCelsius,
                         unit
                     ),
@@ -220,7 +221,7 @@ internal fun DayRow(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = formatTemperature(day.minCelsius, unit),
+                text = UnitFormat.temperature(day.minCelsius, unit),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(40.dp),
@@ -238,7 +239,7 @@ internal fun DayRow(
                     .height(8.dp)
             )
             Text(
-                text = formatTemperature(day.maxCelsius, unit),
+                text = UnitFormat.temperature(day.maxCelsius, unit),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.width(40.dp)
             )

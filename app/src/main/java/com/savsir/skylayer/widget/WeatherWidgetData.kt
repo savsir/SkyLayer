@@ -5,13 +5,12 @@ import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
-import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
+import com.savsir.skylayer.ui.format.UnitFormat
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToInt
 
 /** Everything the widget shows, already formatted, so the layouts only place text and icons. */
 internal data class WeatherWidgetData(
@@ -63,7 +62,7 @@ internal data class WeatherWidgetData(
                         WeatherWidgetHour(
                             label = formatter.format(Instant.ofEpochMilli(hour.timeMillis)),
                             effect = hour.effectType,
-                            temperature = formatTemperature(hour.temperatureCelsius, unit),
+                            temperature = UnitFormat.temperature(hour.temperatureCelsius, unit),
                             precipitation = hour.precipitationProbability?.let { precipitationText(context, it) }
                         )
                     }
@@ -80,8 +79,8 @@ internal data class WeatherWidgetData(
                         label = if (isToday) context.getString(R.string.widget_today)
                         else formatter.format(Instant.ofEpochMilli(day.startMillis)),
                         effect = day.effectType ?: if (isToday) effect else WeatherEffectType.CLOUDY,
-                        high = formatTemperature(day.maxCelsius, unit),
-                        low = formatTemperature(day.minCelsius, unit),
+                        high = UnitFormat.temperature(day.maxCelsius, unit),
+                        low = UnitFormat.temperature(day.minCelsius, unit),
                         precipitation = day.precipitationProbabilityMax?.let { precipitationText(context, it) }
                     )
                 }
@@ -90,18 +89,18 @@ internal data class WeatherWidgetData(
             return WeatherWidgetData(
                 hasWeather = hasWeather,
                 effect = effect,
-                temperature = if (hasWeather) formatTemperature(weather.temperatureCelsius, unit) else "--°",
+                temperature = if (hasWeather) UnitFormat.temperature(weather.temperatureCelsius, unit) else "--°",
                 condition = context.getString(effect.labelRes),
                 place = weather.locationName,
                 precipitationToday = today?.precipitationProbabilityMax?.let { precipitationText(context, it) },
                 highLow = today?.let {
                     context.getString(
                         R.string.widget_high_low,
-                        formatTemperature(it.maxCelsius, unit),
-                        formatTemperature(it.minCelsius, unit)
+                        UnitFormat.temperature(it.maxCelsius, unit),
+                        UnitFormat.temperature(it.minCelsius, unit)
                     )
                 },
-                wind = context.getString(R.string.widget_wind_kmh, weather.windSpeedKmh.roundToInt()),
+                wind = UnitFormat.windSpeed(context, weather.windSpeedKmh, snapshot.settings.windSpeedUnit),
                 hours = hours,
                 days = days
             )
@@ -109,14 +108,6 @@ internal data class WeatherWidgetData(
 
         private fun precipitationText(context: Context, percent: Int): String =
             context.getString(R.string.widget_precip_chance, percent)
-
-        private fun formatTemperature(celsius: Double, unit: TemperatureUnit): String {
-            val value = when (unit) {
-                TemperatureUnit.CELSIUS -> celsius
-                TemperatureUnit.FAHRENHEIT -> celsius * 9.0 / 5.0 + 32.0
-            }
-            return "${value.roundToInt()}°"
-        }
     }
 }
 

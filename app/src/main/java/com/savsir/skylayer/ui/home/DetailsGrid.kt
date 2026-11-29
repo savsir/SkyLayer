@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
@@ -34,11 +35,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
+import com.savsir.skylayer.domain.model.UserSettings
+import com.savsir.skylayer.ui.format.UnitFormat
 import kotlin.math.roundToInt
 
 internal data class DetailTile(
@@ -52,16 +56,20 @@ internal data class DetailTile(
 
 @Composable
 internal fun buildDetailTiles(
+    settings: UserSettings,
     windKmh: Double,
     windDirection: Double?,
     humidity: Int?,
     uvIndex: Double?,
     precipitationToday: Int?,
+    precipitationSumToday: Double?,
+    pressureHpa: Double?,
     cloudCover: Int,
     sunrise: String?,
     sunset: String?,
     dust: Double?
 ): List<DetailTile> {
+    val context = LocalContext.current
     val directions = stringArrayResource(R.array.home_wind_directions)
     val uvLevels = stringArrayResource(R.array.home_uv_levels)
     return buildList {
@@ -69,7 +77,7 @@ internal fun buildDetailTiles(
             DetailTile(
                 icon = if (windDirection != null) Icons.Rounded.Navigation else Icons.Rounded.Air,
                 label = stringResource(R.string.home_wind),
-                value = stringResource(R.string.widget_wind_kmh, windKmh.roundToInt()),
+                value = UnitFormat.windSpeed(context, windKmh, settings.windSpeedUnit),
                 supporting = windDirection?.let { directions[compassIndex(it, directions.size)] },
                 // The arrow points where the wind blows to, opposite to where it comes from
                 iconRotation = windDirection?.let { (it.toFloat() + 180f) % 360f } ?: 0f
@@ -99,7 +107,19 @@ internal fun buildDetailTiles(
                 DetailTile(
                     icon = Icons.Rounded.Umbrella,
                     label = stringResource(R.string.home_precip_today),
-                    value = stringResource(R.string.widget_precip_chance, precipitationToday)
+                    value = stringResource(R.string.widget_precip_chance, precipitationToday),
+                    supporting = precipitationSumToday?.let {
+                        UnitFormat.precipitation(context, it, settings.precipitationUnit)
+                    }
+                )
+            )
+        }
+        if (pressureHpa != null) {
+            add(
+                DetailTile(
+                    icon = Icons.Rounded.Speed,
+                    label = stringResource(R.string.home_pressure),
+                    value = UnitFormat.pressure(context, pressureHpa, settings.pressureUnit)
                 )
             )
         }

@@ -15,7 +15,10 @@ import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.PreviewDaylightMode
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.PrecipitationUnit
+import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
+import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
@@ -384,6 +387,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setTemperatureUnit(unit: TemperatureUnit) {
         viewModelScope.launch {
             container.preferences.updateSettings { it.copy(temperatureUnit = unit) }
+        }
+    }
+
+    fun setWindSpeedUnit(unit: WindSpeedUnit) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(windSpeedUnit = unit) }
+        }
+    }
+
+    fun setPressureUnit(unit: PressureUnit) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(pressureUnit = unit) }
+        }
+    }
+
+    fun setPrecipitationUnit(unit: PrecipitationUnit) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(precipitationUnit = unit) }
         }
     }
 

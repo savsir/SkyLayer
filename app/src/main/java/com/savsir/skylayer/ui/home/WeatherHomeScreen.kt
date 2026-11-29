@@ -66,6 +66,7 @@ import com.savsir.skylayer.ui.studio.STALE_AFTER_MISSED_SYNCS
 import com.savsir.skylayer.ui.studio.StudioSheet
 import com.savsir.skylayer.ui.studio.StudioUiState
 import com.savsir.skylayer.ui.studio.StudioViewModel
+import com.savsir.skylayer.ui.format.UnitFormat
 import kotlinx.coroutines.delay
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -241,16 +242,16 @@ fun WeatherHomeScreen(
                 if (hasWeather) {
                     HeroCard(
                         effect = effect,
-                        temperature = formatTemperature(weather.temperatureCelsius, unit),
+                        temperature = UnitFormat.temperature(weather.temperatureCelsius, unit),
                         highLow = today?.let {
                             stringResource(
                                 R.string.widget_high_low,
-                                formatTemperature(it.maxCelsius, unit),
-                                formatTemperature(it.minCelsius, unit)
+                                UnitFormat.temperature(it.maxCelsius, unit),
+                                UnitFormat.temperature(it.minCelsius, unit)
                             )
                         },
                         feelsLike = currentHour?.apparentTemperatureCelsius?.let {
-                            stringResource(R.string.home_feels_like, formatTemperature(it, unit))
+                            stringResource(R.string.home_feels_like, UnitFormat.temperature(it, unit))
                         },
                         isStale = isStale
                     )
@@ -300,11 +301,14 @@ fun WeatherHomeScreen(
                     SectionTitle(stringResource(R.string.home_details_title))
                     DetailsGrid(
                         tiles = buildDetailTiles(
+                            settings = snapshot.settings,
                             windKmh = weather.windSpeedKmh,
                             windDirection = weather.windDirectionDegrees,
                             humidity = currentHour?.relativeHumidityPercent,
                             uvIndex = currentHour?.uvIndex,
                             precipitationToday = today?.precipitationProbabilityMax,
+                            precipitationSumToday = today?.precipitationSumMm,
+                            pressureHpa = currentHour?.pressureHpa,
                             cloudCover = weather.cloudCoverPercent,
                             sunrise = weather.sunriseEpochMillis?.let { formats.time(it) },
                             sunset = weather.sunsetEpochMillis?.let { formats.time(it) },

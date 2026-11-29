@@ -226,6 +226,9 @@ data class UserSettings(
     val manualLongitude: Double? = null,
     val syncInterval: SyncInterval = SyncInterval.ONE_HOUR,
     val temperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,
+    val windSpeedUnit: WindSpeedUnit = WindSpeedUnit.KMH,
+    val pressureUnit: PressureUnit = PressureUnit.HPA,
+    val precipitationUnit: PrecipitationUnit = PrecipitationUnit.MM,
     val effectDuration: EffectDuration = EffectDuration.DEFAULT,
     val replayOnHomeReturn: Boolean = false
 )

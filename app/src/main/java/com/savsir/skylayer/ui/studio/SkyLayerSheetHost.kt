@@ -109,6 +109,9 @@ fun SkyLayerSheetHost(
                 onSaveApiKey = { viewModel.saveOpenWeatherApiKey(it) },
                 onSyncIntervalChanged = { viewModel.setSyncInterval(it) },
                 onTemperatureUnitChanged = { viewModel.setTemperatureUnit(it) },
+                onWindSpeedUnitChanged = { viewModel.setWindSpeedUnit(it) },
+                onPressureUnitChanged = { viewModel.setPressureUnit(it) },
+                onPrecipitationUnitChanged = { viewModel.setPrecipitationUnit(it) },
                 onEffectDurationChanged = { viewModel.setEffectDuration(it) },
                 onReplayOnHomeReturnChanged = { viewModel.setReplayOnHomeReturn(it) },
                 onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) }

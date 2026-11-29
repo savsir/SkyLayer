@@ -42,7 +42,10 @@ import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.PrecipitationUnit
+import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
+import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WeatherProviderType
@@ -62,6 +65,9 @@ fun SettingsBottomSheet(
     onSaveApiKey: (String) -> Unit,
     onSyncIntervalChanged: (SyncInterval) -> Unit,
     onTemperatureUnitChanged: (TemperatureUnit) -> Unit,
+    onWindSpeedUnitChanged: (WindSpeedUnit) -> Unit,
+    onPressureUnitChanged: (PressureUnit) -> Unit,
+    onPrecipitationUnitChanged: (PrecipitationUnit) -> Unit,
     onEffectDurationChanged: (EffectDuration) -> Unit,
     onReplayOnHomeReturnChanged: (Boolean) -> Unit,
     onBatterySaverChanged: (Boolean) -> Unit
@@ -235,6 +241,102 @@ fun SettingsBottomSheet(
                     checked = settings.temperatureUnit == TemperatureUnit.FAHRENHEIT,
                     label = unitF,
                     onCheckedChange = { if (it) onTemperatureUnitChanged(TemperatureUnit.FAHRENHEIT) }
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.settings_unit_wind_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            ButtonGroup(
+                modifier = Modifier.fillMaxWidth(),
+                overflowIndicator = { menuState ->
+                    ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+                }
+            ) {
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.windSpeedUnit == WindSpeedUnit.KMH,
+                    label = "km/h",
+                    onCheckedChange = { if (it) onWindSpeedUnitChanged(WindSpeedUnit.KMH) }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.windSpeedUnit == WindSpeedUnit.MS,
+                    label = "m/s",
+                    onCheckedChange = { if (it) onWindSpeedUnitChanged(WindSpeedUnit.MS) }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.windSpeedUnit == WindSpeedUnit.MPH,
+                    label = "mph",
+                    onCheckedChange = { if (it) onWindSpeedUnitChanged(WindSpeedUnit.MPH) }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.windSpeedUnit == WindSpeedUnit.KNOTS,
+                    label = "kn",
+                    onCheckedChange = { if (it) onWindSpeedUnitChanged(WindSpeedUnit.KNOTS) }
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.settings_unit_pressure_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            ButtonGroup(
+                modifier = Modifier.fillMaxWidth(),
+                overflowIndicator = { menuState ->
+                    ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+                }
+            ) {
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.pressureUnit == PressureUnit.HPA,
+                    label = "hPa",
+                    onCheckedChange = { if (it) onPressureUnitChanged(PressureUnit.HPA) }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.pressureUnit == PressureUnit.MMHG,
+                    label = "mmHg",
+                    onCheckedChange = { if (it) onPressureUnitChanged(PressureUnit.MMHG) }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.pressureUnit == PressureUnit.INHG,
+                    label = "inHg",
+                    onCheckedChange = { if (it) onPressureUnitChanged(PressureUnit.INHG) }
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.settings_unit_precip_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            ButtonGroup(
+                modifier = Modifier.fillMaxWidth(),
+                overflowIndicator = { menuState ->
+                    ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+                }
+            ) {
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.precipitationUnit == PrecipitationUnit.MM,
+                    label = "mm",
+                    onCheckedChange = { if (it) onPrecipitationUnitChanged(PrecipitationUnit.MM) }
+                )
+                toggleableItem(
+                    weight = 1f,
+                    checked = settings.precipitationUnit == PrecipitationUnit.INCH,
+                    label = "in",
+                    onCheckedChange = { if (it) onPrecipitationUnitChanged(PrecipitationUnit.INCH) }
                 )
             }
 

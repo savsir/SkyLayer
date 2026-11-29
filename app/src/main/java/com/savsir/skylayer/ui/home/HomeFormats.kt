@@ -4,12 +4,10 @@ import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import com.savsir.skylayer.domain.model.TemperatureUnit
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.roundToInt
 
 internal class HomeFormats(
     private val timeFormatter: DateTimeFormatter,
@@ -33,12 +31,4 @@ internal fun rememberFormats(zone: ZoneId): HomeFormats {
             dayFormatter = DateTimeFormatter.ofPattern("EEEE").withLocale(locale).withZone(zone)
         )
     }
-}
-
-internal fun formatTemperature(celsius: Double, unit: TemperatureUnit): String {
-    val value = when (unit) {
-        TemperatureUnit.CELSIUS -> celsius
-        TemperatureUnit.FAHRENHEIT -> celsius * 9.0 / 5.0 + 32.0
-    }
-    return "${value.roundToInt()}°"
 }

@@ -100,7 +100,7 @@ class SkyLayerApp : Application() {
         val preferences = container.preferences
         appScope.launch {
             combine(
-                preferences.snapshotFlow.map { it.weather to it.settings.temperatureUnit },
+                preferences.snapshotFlow.map { Triple(it.weather, it.settings.temperatureUnit, it.settings.windSpeedUnit) },
                 preferences.forecastFlow
             ) { current, forecast -> current to forecast }
                 .distinctUntilChanged()
