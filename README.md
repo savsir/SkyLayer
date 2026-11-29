@@ -11,6 +11,11 @@ An Android weather app built with Jetpack Compose and Material 3 Expressive. Its
   - **Open-Meteo** (default, free, no API key required) for current weather and city search.
   - **OpenWeatherMap** (optional) using your own personal API key configured inside the app's Settings sheet.
 - **Location Modes:** Coarse device location (`ACCESS_COARSE_LOCATION`) or manual city search.
+- **Saved Places:** Save several cities (found through Open-Meteo city search) next to your current location and switch between them from the home screen.
+- **Weather Alerts:** Notifications for rain, frost, heat, high UV and poor air, checked on each background sync for the current location (needs the notification permission on Android 13+; quiet between 22:00 and 07:00).
+- **Air Quality Card:** Air quality on the home screen, from Open-Meteo's air quality API.
+- **Units:** Temperature, wind speed, pressure and precipitation units in Settings.
+- **Offline Indicator:** A banner on the home screen when you are offline or the weather data is out of date.
 - **Home Screen Widget:** Material 3 Expressive weather widget, 2x1 up to 4x2. It changes shape with its size (pill, square card, wide card with hourly chips) and shows today's chance of rain, high/low, the next hours and, at 4x2, the next three days (forecast from Open-Meteo).
 - **Background Sync & Battery Saver:** Periodic updates via WorkManager and adaptive battery saver support.
 - **Localization:** English (`en`) and Turkish (`tr`).
@@ -23,6 +28,23 @@ An Android weather app built with Jetpack Compose and Material 3 Expressive. Its
 - **Storage & Background Work:** DataStore Preferences, WorkManager
 - **ML & Location:** Google ML Kit Subject Segmentation, Play Services Location
 - **SDK:** `minSdk = 26`, `targetSdk = 36`
+
+## Privacy
+
+SkyLayer has no accounts, ads, analytics or crash reporting, and no analytics or crash-reporting libraries are bundled. The same text is shown in the app under Settings > Privacy.
+
+- **What leaves your device:**
+  - Open-Meteo (`api.open-meteo.com`, `air-quality-api.open-meteo.com`): the coordinates of your current and saved places.
+  - Open-Meteo Geocoding (`geocoding-api.open-meteo.com`): the text you type when searching for a city.
+  - OpenWeatherMap (`api.openweathermap.org`): only if you select it as the provider. It receives the coordinates and your own API key.
+- **Location:** Approximate location comes from the Fused Location provider of Google Play services; the city name comes from the system `Geocoder`, which may use an online service depending on your device. Background location lets the wallpaper, widget and alerts update while the app is closed.
+- **What stays on your device:** Your wallpaper, the subject mask (ML Kit runs on the device; Google Play services downloads the model), settings, saved places and the weather cache. `allowBackup="false"`, so none of it is backed up.
+- **Permissions and why:**
+  - `INTERNET`, `ACCESS_NETWORK_STATE`: fetching data and the offline indicator
+  - `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`: location
+  - `POST_NOTIFICATIONS`: weather alerts
+  - `RECEIVE_BOOT_COMPLETED`, `SET_WALLPAPER`: the optional Shizuku lock screen feature
+  - Shizuku is optional.
 
 ## Building
 

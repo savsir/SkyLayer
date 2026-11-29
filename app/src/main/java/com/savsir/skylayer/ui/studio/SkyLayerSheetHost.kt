@@ -13,6 +13,7 @@ import com.savsir.skylayer.ui.sheets.EffectsBottomSheet
 import com.savsir.skylayer.ui.sheets.HowToUseBottomSheet
 import com.savsir.skylayer.ui.sheets.LocationBottomSheet
 import com.savsir.skylayer.ui.sheets.PlacesBottomSheet
+import com.savsir.skylayer.ui.sheets.PrivacyBottomSheet
 import com.savsir.skylayer.ui.sheets.SettingsBottomSheet
 import java.time.LocalDate
 import java.time.ZoneId
@@ -123,7 +124,8 @@ fun SkyLayerSheetHost(
                 canNotify = transient.canNotify,
                 onAlertEnabledChanged = { type, enabled -> viewModel.setAlertEnabled(type, enabled) },
                 onRequestNotificationPermission = onRequestNotificationPermission,
-                onOpenAppSettings = onOpenAppSettings
+                onOpenAppSettings = onOpenAppSettings,
+                onOpenPrivacy = { viewModel.openSheet(StudioSheet.PRIVACY) }
             )
         }
         StudioSheet.HOW_TO_USE -> {
@@ -148,6 +150,11 @@ fun SkyLayerSheetHost(
                 onRemovePlace = { viewModel.removePlace(it) },
                 onQueryChange = { q, lang -> viewModel.onCityQueryChanged(q, lang) },
                 onAddPlace = { viewModel.addPlace(it) }
+            )
+        }
+        StudioSheet.PRIVACY -> {
+            PrivacyBottomSheet(
+                onDismiss = { viewModel.closeSheet() }
             )
         }
         null -> Unit

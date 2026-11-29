@@ -259,4 +259,13 @@
     <string name="settings_alerts_desc">Checked on each background sync for the current location. No alerts between 22:00 and 07:00.</string>
     <string name="settings_alerts_blocked">Notifications are off for SkyLayer</string>
     <string name="settings_alerts_open_settings">Open settings</string>
+    <string name="sheet_privacy_title">Privacy</string>
+    <string name="privacy_servers_title">What leaves your device</string>
+    <string name="privacy_servers_body">• Open-Meteo (api.open-meteo.com, air-quality-api.open-meteo.com): the coordinates of your current and saved places, to fetch weather and air quality.\n• Open-Meteo Geocoding (geocoding-api.open-meteo.com): the text you type when searching for a city.\n• OpenWeatherMap (api.openweathermap.org): only if you choose it as the provider. It receives the coordinates and your own API key.\n\nThere are no accounts, ads, analytics or crash reporting.</string>
+    <string name="privacy_location_title">Location</string>
+    <string name="privacy_location_body">Approximate location comes from the Fused Location provider of Google Play services. The city name comes from the system Geocoder, which may use an online service depending on your device. Background location is used so the wallpaper, widget and alerts can update while the app is closed.</string>
+    <string name="privacy_device_title">What stays on your device</string>
+    <string name="privacy_device_body">Your wallpaper, the subject mask (ML Kit runs on the device; Google Play services downloads the model), your settings, saved places and the weather cache. Backup is turned off, so none of this is backed up.</string>
+    <string name="privacy_permissions_title">Permissions and why</string>
+    <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: fetching data and the offline indicator\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: location\n• POST_NOTIFICATIONS: weather alerts\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: the Shizuku lock screen feature\n\nShizuku is optional.</string>
 </resources>

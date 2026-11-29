@@ -258,4 +258,13 @@
     <string name="settings_alerts_desc">Her arka plan senkronizasyonunda mevcut konum için kontrol edilir. 22:00–07:00 arası uyarı gönderilmez.</string>
     <string name="settings_alerts_blocked">SkyLayer bildirimleri kapalı</string>
     <string name="settings_alerts_open_settings">Ayarları aç</string>
+    <string name="sheet_privacy_title">Gizlilik</string>
+    <string name="privacy_servers_title">Cihazından ne çıkar?</string>
+    <string name="privacy_servers_body">• Open-Meteo (api.open-meteo.com, air-quality-api.open-meteo.com): hava durumu ve hava kalitesi için mevcut ve kayıtlı konumlarının koordinatları.\n• Open-Meteo Geocoding (geocoding-api.open-meteo.com): şehir ararken yazdığın metin.\n• OpenWeatherMap (api.openweathermap.org): yalnızca sağlayıcı olarak seçersen. Koordinatları ve kendi API anahtarını alır.\n\nHesap, reklam, analitik ya da crash raporlama yok.</string>
+    <string name="privacy_location_title">Konum</string>
+    <string name="privacy_location_body">Kaba konum Google Play hizmetlerinin Fused Location sağlayıcısından gelir. Şehir adı sistemin Geocoder\'ından gelir; cihazına göre çevrimiçi bir hizmet kullanabilir. Arka plan konumu, uygulama kapalıyken duvar kâğıdı, widget ve uyarıların güncellenmesi içindir.</string>
+    <string name="privacy_device_title">Cihazında kalanlar</string>
+    <string name="privacy_device_body">Duvar kâğıdın, özne maskesi (ML Kit cihazda çalışır; modeli Google Play hizmetleri indirir), ayarların, kayıtlı konumların ve hava önbelleği. Yedekleme kapalı olduğu için bunlar yedeklenmez.</string>
+    <string name="privacy_permissions_title">İzinler ve nedenleri</string>
+    <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: veri alma ve çevrimdışı göstergesi\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: konum\n• POST_NOTIFICATIONS: hava uyarıları\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: Shizuku kilit ekranı özelliği\n\nShizuku isteğe bağlıdır.</string>
 </resources>
