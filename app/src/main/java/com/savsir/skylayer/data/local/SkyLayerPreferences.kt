@@ -26,13 +26,16 @@ import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherLevels
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 import java.io.IOException
 
 /*
@@ -109,6 +112,8 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_DUST_UG = doublePreferencesKey("weather_dust_ug")
         val WEATHER_DUST_LEVEL = intPreferencesKey("weather_dust_level")
         val WEATHER_HEAT_LEVEL = intPreferencesKey("weather_heat_level")
+        /** [WeatherForecast] as JSON, for the home screen widgets. */
+        val WEATHER_FORECAST_JSON = stringPreferencesKey("weather_forecast_json")
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
@@ -186,6 +191,20 @@ class SkyLayerPreferences(private val context: Context) {
                 replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
             )
         )
+    }
+
+    /** The last forecast for the widgets, or null before the first one (or if it cannot be read). */
+    val forecastFlow: Flow<WeatherForecast?> = safeData
+        .map { prefs -> prefs[Keys.WEATHER_FORECAST_JSON] }
+        .distinctUntilChanged()
+        .map { raw ->
+            raw?.let { runCatching { forecastJson.decodeFromString(WeatherForecast.serializer(), it) }.getOrNull() }
+        }
+
+    suspend fun saveForecast(forecast: WeatherForecast) {
+        safeEdit { prefs ->
+            prefs[Keys.WEATHER_FORECAST_JSON] = forecastJson.encodeToString(WeatherForecast.serializer(), forecast)
+        }
     }
 
     suspend fun updateWallpaperAssets(
@@ -361,6 +380,8 @@ class SkyLayerPreferences(private val context: Context) {
             else prefs[Keys.LOCK_SHIZUKU_BOOT_COUNT] = bootCount
         }
     }
+
+    private val forecastJson = Json { ignoreUnknownKeys = true }
 
     private fun <T : Any> MutablePreferences.putOrRemove(key: Preferences.Key<T>, value: T?) {
         if (value != null) this[key] = value else remove(key)

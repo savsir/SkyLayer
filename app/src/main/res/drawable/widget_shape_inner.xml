@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panels inside a card before Android 12: the card's 28dp minus its 12dp padding, so the curves nest.
+     From Android 12 the radius comes from the system widget radius (WeatherWidget innerPanel). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="16dp" />
+</shape>

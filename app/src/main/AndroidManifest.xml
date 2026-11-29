@@ -73,6 +73,21 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home screen weather widget, 2x1 up to 4x2 (WeatherWidget) -->
+        <receiver
+            android:name=".widget.WeatherWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_weather_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <!-- Redraw after an app update (WeatherWidgetReceiver.onReceive) -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/weather_widget_info" />
+        </receiver>
+
         <!-- Shizuku: lets the app call system services with shell identity (ShizukuLockWallpaper) -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

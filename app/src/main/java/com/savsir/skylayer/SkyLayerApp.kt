@@ -2,8 +2,10 @@ package com.savsir.skylayer
 
 import android.app.Application
 import android.os.Build
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.glance.appwidget.updateAll
 import com.savsir.skylayer.data.local.SkyLayerPreferences
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.data.location.LocationTracker
@@ -14,15 +16,22 @@ import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.engine.ThermalMonitor
 import com.savsir.skylayer.engine.video.EffectClipStore
 import com.savsir.skylayer.segmentation.SubjectSegmenter
+import com.savsir.skylayer.widget.WeatherWidget
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
@@ -78,6 +87,33 @@ class SkyLayerApp : Application() {
             val snapshot = container.preferences.snapshotFlow.first()
             applyAppLanguage(snapshot.settings.language)
             WeatherSyncWorker.schedule(this@SkyLayerApp, snapshot.settings.syncInterval)
+        }
+        keepWidgetsCurrent()
+    }
+
+    /**
+     * Redraws the weather widgets whenever a sync (from the app, the wallpaper or the worker, all in
+     * this process) saves new weather or forecast, or the temperature unit changes. The first value
+     * is what the widgets already show.
+     */
+    private fun keepWidgetsCurrent() {
+        val preferences = container.preferences
+        appScope.launch {
+            combine(
+                preferences.snapshotFlow.map { it.weather to it.settings.temperatureUnit },
+                preferences.forecastFlow
+            ) { current, forecast -> current to forecast }
+                .distinctUntilChanged()
+                .drop(1)
+                .collectLatest {
+                    try {
+                        WeatherWidget().updateAll(this@SkyLayerApp)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Log.w("SkyLayerApp", "could not update the weather widgets", error)
+                    }
+                }
         }
     }
 

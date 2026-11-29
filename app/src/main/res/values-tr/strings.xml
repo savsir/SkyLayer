@@ -157,4 +157,14 @@
     <string name="studio_lock_shizuku_outdated">Shizuku sürümün çok eski. Shizuku\'yu güncelleyip tekrar dene.</string>
     <string name="studio_lock_shizuku_remove">Kilit ekranından kaldır</string>
     <string name="studio_lock_shizuku_removed">SkyLayer kilit ekranından kaldırıldı.</string>
+
+    <!-- Ana ekran hava durumu widget'ı -->
+    <string name="widget_weather_label">Hava durumu</string>
+    <string name="widget_weather_description">Anlık hava ve bugünkü yağış ihtimali. Daha fazlası için genişlet ya da uzat.</string>
+    <string name="widget_precip_chance">%%%1$d</string>
+    <string name="widget_high_low">↑%1$s ↓%2$s</string>
+    <string name="widget_today">Bugün</string>
+    <string name="widget_now">Şimdi</string>
+    <string name="widget_wind_kmh">%1$d km/sa</string>
+    <string name="widget_no_data">SkyLayer\'ı aç</string>
 </resources>

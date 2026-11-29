@@ -10,12 +10,13 @@ An Android Live Wallpaper app built with Jetpack Compose and `WallpaperService` 
   - **Open-Meteo** (default, free, no API key required) for current weather and city search.
   - **OpenWeatherMap** (optional) using your own personal API key configured inside the app's Settings sheet.
 - **Location Modes:** Coarse device location (`ACCESS_COARSE_LOCATION`) or manual city search.
+- **Home Screen Widget:** Material 3 Expressive weather widget, 2x1 up to 4x2. It changes shape with its size (pill, square card, wide card with hourly chips) and shows today's chance of rain, high/low, the next hours and, at 4x2, the next three days (forecast from Open-Meteo).
 - **Background Sync & Battery Saver:** Periodic updates via WorkManager and adaptive battery saver support.
 - **Localization:** English (`en`) and Turkish (`tr`).
 
 ## Tech Stack
 
-- **UI:** Jetpack Compose, Material 3
+- **UI:** Jetpack Compose, Material 3, Jetpack Glance (widget)
 - **Language & Async:** Kotlin, Coroutines, Kotlinx Serialization
 - **Networking:** Ktor Android Client
 - **Storage & Background Work:** DataStore Preferences, WorkManager

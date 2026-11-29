@@ -1,0 +1,60 @@
+package com.savsir.skylayer.domain.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * The hours and days ahead, for the home screen widgets. Kept apart from [WeatherState]: the
+ * wallpaper never draws it, and it must not take part in [WeatherLevels.settle].
+ */
+@Serializable
+data class WeatherForecast(
+    val updatedAtMillis: Long = 0L,
+    /** Offset of the forecast place from UTC, so hours and "today" follow the place, not the phone. */
+    val utcOffsetSeconds: Int = 0,
+    val hourly: List<HourlyForecast> = emptyList(),
+    val daily: List<DailyForecast> = emptyList()
+) {
+    /** The day [nowMillis] falls in at the forecast place, or null when the forecast has no such day. */
+    fun dayAt(nowMillis: Long): DailyForecast? =
+        daily.firstOrNull { nowMillis >= it.startMillis && nowMillis < it.startMillis + DAY_MS }
+
+    /** Up to [count] days from the one [nowMillis] is in. */
+    fun daysFrom(nowMillis: Long, count: Int): List<DailyForecast> =
+        daily.asSequence()
+            .filter { it.startMillis + DAY_MS > nowMillis }
+            .take(count)
+            .toList()
+
+    /** Up to [count] hours from the one [nowMillis] is in. */
+    fun hoursFrom(nowMillis: Long, count: Int): List<HourlyForecast> =
+        hourly.asSequence()
+            .filter { it.timeMillis + HOUR_MS > nowMillis }
+            .take(count)
+            .toList()
+
+    companion object {
+        const val HOUR_MS = 3_600_000L
+        const val DAY_MS = 86_400_000L
+    }
+}
+
+@Serializable
+data class HourlyForecast(
+    val timeMillis: Long,
+    val temperatureCelsius: Double,
+    val effectType: WeatherEffectType,
+    /** Chance of rain or snow in this hour, 0–100; null when the model does not give one. */
+    val precipitationProbability: Int? = null
+)
+
+@Serializable
+data class DailyForecast(
+    /** Local midnight at the forecast place. */
+    val startMillis: Long,
+    val maxCelsius: Double,
+    val minCelsius: Double,
+    /** The day's main weather (as by day); null in forecasts saved before it was fetched. */
+    val effectType: WeatherEffectType? = null,
+    /** Highest hourly chance of rain or snow in the day, 0–100; null when not given. */
+    val precipitationProbabilityMax: Int? = null
+)

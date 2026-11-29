@@ -1,6 +1,9 @@
 package com.savsir.skylayer.data.weather
 
 import com.savsir.skylayer.domain.model.CitySearchResult
+import com.savsir.skylayer.domain.model.DailyForecast
+import com.savsir.skylayer.domain.model.HourlyForecast
+import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import io.ktor.client.HttpClient
@@ -84,6 +87,62 @@ class OpenMeteoProvider(
         return response.current?.dust?.takeIf { it.isFinite() && it >= 0.0 }
     }
 
+    /**
+     * Hours and days ahead for the widgets (Open-Meteo, whichever provider gives the current
+     * weather). Times come as Unix seconds, so nothing here depends on the phone's time zone.
+     */
+    suspend fun fetchForecast(latitude: Double, longitude: Double): WeatherForecast {
+        val response: ForecastResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
+            parameter("latitude", latitude)
+            parameter("longitude", longitude)
+            parameter("hourly", "temperature_2m,weather_code,precipitation_probability,is_day")
+            parameter("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max")
+            parameter("forecast_days", 3)
+            parameter("timezone", "auto")
+            parameter("timeformat", "unixtime")
+        }.body()
+
+        val hourly = response.hourly?.let { block ->
+            block.time.indices.mapNotNull { i ->
+                val temperature = block.temperature2m.getOrNull(i) ?: return@mapNotNull null
+                val code = block.weatherCode.getOrNull(i) ?: return@mapNotNull null
+                HourlyForecast(
+                    timeMillis = block.time[i] * 1000L,
+                    temperatureCelsius = temperature,
+                    effectType = WeatherCodeMapper.fromWmoCode(
+                        wmoCode = code,
+                        isDaylight = block.isDay.getOrNull(i) != 0,
+                        windSpeedKmh = 0.0
+                    ),
+                    precipitationProbability = block.precipitationProbability.getOrNull(i)?.coerceIn(0, 100)
+                )
+            }
+        }.orEmpty()
+
+        val daily = response.daily?.let { block ->
+            block.time.indices.mapNotNull { i ->
+                val max = block.temperatureMax.getOrNull(i) ?: return@mapNotNull null
+                val min = block.temperatureMin.getOrNull(i) ?: return@mapNotNull null
+                DailyForecast(
+                    startMillis = block.time[i] * 1000L,
+                    maxCelsius = max,
+                    minCelsius = min,
+                    effectType = block.weatherCode.getOrNull(i)?.let { code ->
+                        WeatherCodeMapper.fromWmoCode(wmoCode = code, isDaylight = true, windSpeedKmh = 0.0)
+                    },
+                    precipitationProbabilityMax = block.precipitationProbabilityMax.getOrNull(i)?.coerceIn(0, 100)
+                )
+            }
+        }.orEmpty()
+
+        return WeatherForecast(
+            updatedAtMillis = System.currentTimeMillis(),
+            utcOffsetSeconds = response.utcOffsetSeconds,
+            hourly = hourly,
+            daily = daily
+        )
+    }
+
     private fun parseDailyIsoToEpochMillis(iso: String?, utcOffsetSeconds: Int): Long? {
         if (iso.isNullOrBlank()) return null
         return runCatching {
@@ -137,6 +196,32 @@ class OpenMeteoProvider(
         @SerialName("cloud_cover") val cloudCover: Int = 0,
         @SerialName("wind_speed_10m") val windSpeed10m: Double = 0.0,
         @SerialName("wind_direction_10m") val windDirection10m: Double? = null
+    )
+
+    @Serializable
+    internal data class ForecastResponse(
+        @SerialName("utc_offset_seconds") val utcOffsetSeconds: Int = 0,
+        val hourly: ForecastHourly? = null,
+        val daily: ForecastDaily? = null
+    )
+
+    // Values are nullable: the models leave gaps (e.g. no precipitation probability far ahead)
+    @Serializable
+    internal data class ForecastHourly(
+        val time: List<Long> = emptyList(),
+        @SerialName("temperature_2m") val temperature2m: List<Double?> = emptyList(),
+        @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
+        @SerialName("precipitation_probability") val precipitationProbability: List<Int?> = emptyList(),
+        @SerialName("is_day") val isDay: List<Int?> = emptyList()
+    )
+
+    @Serializable
+    internal data class ForecastDaily(
+        val time: List<Long> = emptyList(),
+        @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
+        @SerialName("temperature_2m_max") val temperatureMax: List<Double?> = emptyList(),
+        @SerialName("temperature_2m_min") val temperatureMin: List<Double?> = emptyList(),
+        @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Int?> = emptyList()
     )
 
     @Serializable

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the system's widget radius, so the cards match other widgets on the home screen
+     (e.g. Calendar), whatever the launcher or OEM sets it to -->
+<resources>
+    <dimen name="widget_card_radius">@android:dimen/system_app_widget_background_radius</dimen>
+</resources>

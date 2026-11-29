@@ -158,4 +158,14 @@
     <string name="studio_lock_shizuku_outdated">Your Shizuku version is too old. Update Shizuku and try again.</string>
     <string name="studio_lock_shizuku_remove">Remove from lock screen</string>
     <string name="studio_lock_shizuku_removed">SkyLayer was removed from the lock screen.</string>
+
+    <!-- Home screen weather widget -->
+    <string name="widget_weather_label">Weather</string>
+    <string name="widget_weather_description">Live weather and today\'s chance of rain. Make it wider or taller to see more.</string>
+    <string name="widget_precip_chance">%1$d%%</string>
+    <string name="widget_high_low">↑%1$s ↓%2$s</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_now">Now</string>
+    <string name="widget_wind_kmh">%1$d km/h</string>
+    <string name="widget_no_data">Open SkyLayer</string>
 </resources>

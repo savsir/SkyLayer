@@ -87,6 +87,16 @@ class WeatherRepository(
             null
         }
 
+        // Optional as well: without a forecast the widgets only show the current weather
+        val forecast = if (fetched.isSuccess) {
+            runCatching { openMeteoProvider.fetchForecast(lat, lon) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        } else {
+            null
+        }
+        forecast?.let { preferences.saveForecast(it) }
+
         return fetched.map { fetchedState ->
             // Keep the last sync's levels while values stay near them, so effect clips are reused
             val state = WeatherLevels.settle(
