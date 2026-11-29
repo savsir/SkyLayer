@@ -1,0 +1,124 @@
+package com.savsir.skylayer.ui.studio
+
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.ui.sheets.DepthBottomSheet
+import com.savsir.skylayer.ui.sheets.EffectsBottomSheet
+import com.savsir.skylayer.ui.sheets.HowToUseBottomSheet
+import com.savsir.skylayer.ui.sheets.LocationBottomSheet
+import com.savsir.skylayer.ui.sheets.SettingsBottomSheet
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * The snapshot the Studio preview draws: [snapshot] at the day-flow slider's time of day, or as
+ * is while the slider follows the clock.
+ */
+@Composable
+fun rememberPreviewSnapshot(snapshot: SkyLayerSnapshot, previewTimeOfDayMinutes: Int?): SkyLayerSnapshot =
+    remember(snapshot, previewTimeOfDayMinutes) {
+        if (previewTimeOfDayMinutes == null) {
+            snapshot
+        } else {
+            val atMillis = LocalDate.now()
+                .atStartOfDay(ZoneId.systemDefault())
+                .plusMinutes(previewTimeOfDayMinutes.toLong())
+                .toInstant()
+                .toEpochMilli()
+            snapshot.copy(clockOverrideMillis = atMillis)
+        }
+    }
+
+/**
+ * Bottom sheets and one-off messages, shared by the weather screen and the Studio so either can
+ * open the location, settings or help sheets.
+ */
+@Composable
+fun SkyLayerSheetHost(
+    uiState: StudioUiState,
+    snackbarHostState: SnackbarHostState,
+    viewModel: StudioViewModel,
+    onPickWallpaper: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onRequestBackgroundLocationPermission: () -> Unit
+) {
+    val context = LocalContext.current
+    val snapshot = uiState.snapshot
+    val transient = uiState.transient
+    val previewSnapshot = rememberPreviewSnapshot(snapshot, transient.previewTimeOfDayMinutes)
+
+    LaunchedEffect(transient.transientMessageRes) {
+        val msgRes = transient.transientMessageRes ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(context.getString(msgRes))
+        viewModel.clearMessage()
+    }
+
+    when (transient.activeSheet) {
+        StudioSheet.EFFECTS -> {
+            EffectsBottomSheet(
+                config = snapshot.config,
+                resolvedPreviewEffect = previewSnapshot.studioPreviewEffectType,
+                previewTimeOfDayMinutes = transient.previewTimeOfDayMinutes,
+                onPreviewTimeOfDayChanged = { viewModel.setPreviewTimeOfDay(it) },
+                onDismiss = { viewModel.closeSheet() },
+                onSourceModeChanged = { viewModel.setSourceMode(it) },
+                onPreviewEffectSelected = { viewModel.setPreviewEffect(it) },
+                onPreviewDaylightModeChanged = { viewModel.setPreviewDaylightMode(it) },
+                onIntensityChanged = { viewModel.updateIntensity(it) }
+            )
+        }
+        StudioSheet.DEPTH -> {
+            DepthBottomSheet(
+                config = snapshot.config,
+                onDismiss = { viewModel.closeSheet() },
+                onDepthEnabledChanged = { viewModel.setDepthEnabled(it) },
+                onPickWallpaper = onPickWallpaper
+            )
+        }
+        StudioSheet.LOCATION -> {
+            LocationBottomSheet(
+                settings = snapshot.settings,
+                weather = snapshot.weather,
+                query = transient.cityQuery,
+                results = transient.cityResults,
+                isSearching = transient.isSearchingCities,
+                hasSearched = transient.hasSearchedCities,
+                searchFailed = transient.citySearchFailed,
+                hasLocationPermission = transient.hasLocationPermission,
+                hasBackgroundLocationPermission = transient.hasBackgroundLocationPermission,
+                onDismiss = { viewModel.closeSheet() },
+                onUseGps = { viewModel.setLocationModeGps() },
+                onUseManualCity = { viewModel.setLocationModeManual() },
+                onRequestLocationPermission = onRequestLocationPermission,
+                onRequestBackgroundLocationPermission = onRequestBackgroundLocationPermission,
+                onQueryChange = { q, lang -> viewModel.onCityQueryChanged(q, lang) },
+                onSelectCity = { viewModel.selectManualCity(it) }
+            )
+        }
+        StudioSheet.SETTINGS -> {
+            SettingsBottomSheet(
+                settings = snapshot.settings,
+                config = snapshot.config,
+                onDismiss = { viewModel.closeSheet() },
+                onLanguageChanged = { viewModel.setLanguage(it) },
+                onProviderChanged = { viewModel.setProvider(it) },
+                onSaveApiKey = { viewModel.saveOpenWeatherApiKey(it) },
+                onSyncIntervalChanged = { viewModel.setSyncInterval(it) },
+                onTemperatureUnitChanged = { viewModel.setTemperatureUnit(it) },
+                onEffectDurationChanged = { viewModel.setEffectDuration(it) },
+                onReplayOnHomeReturnChanged = { viewModel.setReplayOnHomeReturn(it) },
+                onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) }
+            )
+        }
+        StudioSheet.HOW_TO_USE -> {
+            HowToUseBottomSheet(
+                onDismiss = { viewModel.closeSheet() }
+            )
+        }
+        null -> Unit
+    }
+}

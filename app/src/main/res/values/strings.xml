@@ -144,7 +144,7 @@
     <string name="sheet_help_wallpaper_title">Choosing &amp; Adjusting Wallpaper</string>
     <string name="sheet_help_wallpaper_desc">Tap the Wallpaper icon in the bottom bar to pick a photo. Pinch with two fingers to zoom in or out, drag to position it, and double-tap to reset framing. When ready, tap Set Wallpaper to confirm SkyLayer on your home or lock screen.</string>
     <string name="sheet_help_weather_title">Live Weather Effects</string>
-    <string name="sheet_help_weather_desc">SkyLayer automatically follows local weather and sunrise/sunset times to overlay subtle sunlight, moon and stars, clouds, rain, storm flashes, snow, or mist. Tap the top weather pill to switch between GPS and a fixed city, or configure effect duration and home-return replay in Settings.</string>
+    <string name="sheet_help_weather_desc">SkyLayer automatically follows local weather and sunrise/sunset times to overlay subtle sunlight, moon and stars, clouds, rain, storm flashes, snow, or mist. Tap the place name at the top of the weather screen (or the weather pill in the studio) to switch between GPS and a fixed city, or configure effect duration and home-return replay in Settings.</string>
     <string name="sheet_help_depth_title">Subject Depth Separation</string>
     <string name="sheet_help_depth_desc">When your photo has a clear foreground subject (person, pet, or object), SkyLayer detects it automatically. Use the Depth button in the bottom bar to toggle layering so sky light, clouds, and distant rain pass behind your subject while closer precipitation stays in front.</string>
     <string name="studio_lock_shizuku_apply">Apply to lock screen (Shizuku)</string>
@@ -168,4 +168,51 @@
     <string name="widget_now">Now</string>
     <string name="widget_wind_kmh">%1$d km/h</string>
     <string name="widget_no_data">Open SkyLayer</string>
+
+    <!-- Weather screen (home) -->
+    <string name="home_back">Back</string>
+    <string name="home_more_options">More options</string>
+    <string name="home_hourly_title">Hourly forecast</string>
+    <plurals name="home_daily_title">
+        <item quantity="one">%1$d-day forecast</item>
+        <item quantity="other">%1$d-day forecast</item>
+    </plurals>
+    <string name="home_details_title">Current conditions</string>
+    <string name="home_feels_like">Feels like %1$s</string>
+    <string name="home_tomorrow">Tomorrow</string>
+    <string name="home_weather_outdated">Outdated, pull down to refresh</string>
+    <string name="home_forecast_unavailable">The forecast is not here yet. Pull down to refresh.</string>
+    <string name="home_no_weather_title">No weather yet</string>
+    <string name="home_no_weather_body">Choose a location or allow location access to see the weather and forecast.</string>
+    <string name="home_choose_location">Choose location</string>
+    <string name="home_wind">Wind</string>
+    <string name="home_humidity">Humidity</string>
+    <string name="home_uv_index">UV index</string>
+    <string name="home_precip_today">Chance of rain</string>
+    <string name="home_cloud_cover">Cloud cover</string>
+    <string name="home_sunrise">Sunrise</string>
+    <string name="home_sunset">Sunset</string>
+    <string name="home_dust">Dust</string>
+    <string name="home_dust_value">%1$d µg/m³</string>
+    <string name="home_wallpaper_title">Live wallpaper</string>
+    <string name="home_wallpaper_subtitle">The weather outside, drawn live over your own photo on the home and lock screen.</string>
+    <string name="home_wallpaper_open">Open studio</string>
+    <string name="home_data_source">Weather data: %1$s</string>
+    <string-array name="home_wind_directions">
+        <item>from the north</item>
+        <item>from the northeast</item>
+        <item>from the east</item>
+        <item>from the southeast</item>
+        <item>from the south</item>
+        <item>from the southwest</item>
+        <item>from the west</item>
+        <item>from the northwest</item>
+    </string-array>
+    <string-array name="home_uv_levels">
+        <item>Low</item>
+        <item>Moderate</item>
+        <item>High</item>
+        <item>Very high</item>
+        <item>Extreme</item>
+    </string-array>
 </resources>

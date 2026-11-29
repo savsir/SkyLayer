@@ -10,18 +10,32 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.savsir.skylayer.data.location.backgroundLocationOptionLabel
 import com.savsir.skylayer.engine.SkyLayerWallpaperService
 import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
+import com.savsir.skylayer.ui.home.WeatherHomeScreen
+import com.savsir.skylayer.ui.studio.SkyLayerSheetHost
 import com.savsir.skylayer.ui.studio.StudioScreen
 import com.savsir.skylayer.ui.studio.StudioViewModel
 import com.savsir.skylayer.ui.theme.SkyLayerTheme
@@ -76,17 +90,52 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             SkyLayerTheme {
-                StudioScreen(
-                    uiState = uiState,
-                    wallpaperStorage = wallpaperStorage,
-                    onPickWallpaper = { launchPhotoPicker() },
-                    onApplyWallpaper = { launchLiveWallpaperPicker() },
-                    onRequestLocationPermission = {
-                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                val snackbarHostState = remember { SnackbarHostState() }
+                // The weather screen is home; the wallpaper studio opens on top of it
+                var showStudio by rememberSaveable { mutableStateOf(false) }
+                BackHandler(enabled = showStudio) { showStudio = false }
+
+                AnimatedContent(
+                    targetState = showStudio,
+                    transitionSpec = {
+                        (fadeIn() + scaleIn(initialScale = 0.94f)) togetherWith
+                            (fadeOut() + scaleOut(targetScale = 1.04f))
                     },
-                    onRequestBackgroundLocationPermission = { requestBackgroundLocation() },
-                    onApplyLockScreen = { requestLockScreenViaShizuku() },
-                    viewModel = viewModel
+                    label = "screen"
+                ) { studio ->
+                    if (studio) {
+                        StudioScreen(
+                            uiState = uiState,
+                            wallpaperStorage = wallpaperStorage,
+                            snackbarHostState = snackbarHostState,
+                            onBack = { showStudio = false },
+                            onPickWallpaper = { launchPhotoPicker() },
+                            onApplyWallpaper = { launchLiveWallpaperPicker() },
+                            onRequestLocationPermission = { requestLocationPermission() },
+                            onApplyLockScreen = { requestLockScreenViaShizuku() },
+                            viewModel = viewModel
+                        )
+                    } else {
+                        WeatherHomeScreen(
+                            uiState = uiState,
+                            wallpaperStorage = wallpaperStorage,
+                            snackbarHostState = snackbarHostState,
+                            viewModel = viewModel,
+                            onOpenStudio = { showStudio = true },
+                            onPickWallpaper = { launchPhotoPicker() },
+                            onApplyWallpaper = { launchLiveWallpaperPicker() },
+                            onRequestLocationPermission = { requestLocationPermission() }
+                        )
+                    }
+                }
+
+                SkyLayerSheetHost(
+                    uiState = uiState,
+                    snackbarHostState = snackbarHostState,
+                    viewModel = viewModel,
+                    onPickWallpaper = { launchPhotoPicker() },
+                    onRequestLocationPermission = { requestLocationPermission() },
+                    onRequestBackgroundLocationPermission = { requestBackgroundLocation() }
                 )
             }
         }
@@ -141,6 +190,10 @@ class MainActivity : AppCompatActivity() {
                 viewModel.applyLockScreenViaShizuku()
             else -> ShizukuLockWallpaper.requestPermission()
         }
+    }
+
+    private fun requestLocationPermission() {
+        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 
     /**

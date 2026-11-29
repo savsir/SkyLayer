@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2x1 by default; resizable up to 4x2, where the layout changes shape (WeatherWidget) -->
+<!-- 2x1 by default; at most 2 rows high and any width wide. At 2 rows the layout changes shape (WeatherWidget).
+     Launchers round maxResize* UP to whole cells (span = ceil(size / cell)), so a height h
+     allows exactly 2 rows when cell < h <= 2 * cell. 130dp keeps that true for row heights
+     from 65dp (dense grids) to just under 130dp (Pixel-style tall rows); 150dp let grids
+     with ~73dp rows stretch it to 3. No maxResizeWidth: the width is not capped. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_weather_description"
     android:initialLayout="@layout/widget_weather_loading"
@@ -7,8 +11,7 @@
     android:minHeight="40dp"
     android:minResizeWidth="110dp"
     android:minResizeHeight="40dp"
-    android:maxResizeWidth="340dp"
-    android:maxResizeHeight="200dp"
+    android:maxResizeHeight="130dp"
     android:targetCellWidth="2"
     android:targetCellHeight="1"
     android:resizeMode="horizontal|vertical"

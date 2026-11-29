@@ -143,7 +143,7 @@
     <string name="sheet_help_wallpaper_title">Duvar Kağıdı Seçimi ve Düzenleme</string>
     <string name="sheet_help_wallpaper_desc">Alt çubuktaki Duvar Kağıdı simgesine dokunarak galerinizden bir fotoğraf seçin. Görseli iki parmakla yakınlaştırıp uzaklaştırabilir, sürükleyerek hizalayabilir ve çift dokunarak konumunu sıfırlayabilirsiniz. Hazır olduğunuzda Duvar Kağıdı Yap butonuna dokunup sistem seçicisinden SkyLayer\'ı onaylayın.</string>
     <string name="sheet_help_weather_title">Canlı Hava Durumu Efektleri</string>
-    <string name="sheet_help_weather_desc">SkyLayer bulunduğunuz konumdaki hava durumunu ve gün doğumu/gün batımı saatlerini takip ederek duvar kağıdınıza güneş ışığı, ay ve yıldızlar, bulut, yağmur, fırtına parıltısı, kar veya sis efektlerini uygular. Üstteki hava durumu kartından GPS veya sabit şehir seçebilir, Ayarlar\'dan efekt süresini ve anasayfaya dönüşte tekrar oynatmayı düzenleyebilirsiniz.</string>
+    <string name="sheet_help_weather_desc">SkyLayer bulunduğunuz konumdaki hava durumunu ve gün doğumu/gün batımı saatlerini takip ederek duvar kağıdınıza güneş ışığı, ay ve yıldızlar, bulut, yağmur, fırtına parıltısı, kar veya sis efektlerini uygular. Hava durumu ekranının üstündeki konum adından (ya da stüdyodaki hava durumu kartından) GPS veya sabit şehir seçebilir, Ayarlar\'dan efekt süresini ve anasayfaya dönüşte tekrar oynatmayı düzenleyebilirsiniz.</string>
     <string name="sheet_help_depth_title">Özne Derinlik Ayrımı</string>
     <string name="sheet_help_depth_desc">Fotoğrafınızda belirgin bir ön plan öznesi (kişi, evcil hayvan veya nesne) varsa otomatik olarak algılanır. Alt çubuktaki Derinlik penceresinden bu özelliği açıp kapatabilirsiniz; açıkken gökyüzü ışığı, bulutlar ve uzak yağmur öznenin arkasında kalırken yakın yağmur ve kar taneleri önünden geçer.</string>
     <string name="studio_lock_shizuku_apply">Kilit ekranına uygula (Shizuku)</string>
@@ -167,4 +167,51 @@
     <string name="widget_now">Şimdi</string>
     <string name="widget_wind_kmh">%1$d km/sa</string>
     <string name="widget_no_data">SkyLayer\'ı aç</string>
+
+    <!-- Hava durumu ekranı (ana ekran) -->
+    <string name="home_back">Geri</string>
+    <string name="home_more_options">Diğer seçenekler</string>
+    <string name="home_hourly_title">Saatlik tahmin</string>
+    <plurals name="home_daily_title">
+        <item quantity="one">%1$d günlük tahmin</item>
+        <item quantity="other">%1$d günlük tahmin</item>
+    </plurals>
+    <string name="home_details_title">Şu anki koşullar</string>
+    <string name="home_feels_like">Hissedilen %1$s</string>
+    <string name="home_tomorrow">Yarın</string>
+    <string name="home_weather_outdated">Eski veri, yenilemek için aşağı çek</string>
+    <string name="home_forecast_unavailable">Tahmin henüz gelmedi. Yenilemek için aşağı çek.</string>
+    <string name="home_no_weather_title">Henüz hava durumu yok</string>
+    <string name="home_no_weather_body">Hava durumunu ve tahmini görmek için bir konum seç ya da konum iznini ver.</string>
+    <string name="home_choose_location">Konum seç</string>
+    <string name="home_wind">Rüzgâr</string>
+    <string name="home_humidity">Nem</string>
+    <string name="home_uv_index">UV indeksi</string>
+    <string name="home_precip_today">Yağış ihtimali</string>
+    <string name="home_cloud_cover">Bulutluluk</string>
+    <string name="home_sunrise">Gün doğumu</string>
+    <string name="home_sunset">Gün batımı</string>
+    <string name="home_dust">Toz</string>
+    <string name="home_dust_value">%1$d µg/m³</string>
+    <string name="home_wallpaper_title">Canlı duvar kağıdı</string>
+    <string name="home_wallpaper_subtitle">Dışarıdaki hava, ana ve kilit ekranında kendi fotoğrafının üzerine canlı çizilir.</string>
+    <string name="home_wallpaper_open">Stüdyoyu aç</string>
+    <string name="home_data_source">Hava durumu verisi: %1$s</string>
+    <string-array name="home_wind_directions">
+        <item>kuzeyden</item>
+        <item>kuzeydoğudan</item>
+        <item>doğudan</item>
+        <item>güneydoğudan</item>
+        <item>güneyden</item>
+        <item>güneybatıdan</item>
+        <item>batıdan</item>
+        <item>kuzeybatıdan</item>
+    </string-array>
+    <string-array name="home_uv_levels">
+        <item>Düşük</item>
+        <item>Orta</item>
+        <item>Yüksek</item>
+        <item>Çok yüksek</item>
+        <item>Aşırı</item>
+    </string-array>
 </resources>

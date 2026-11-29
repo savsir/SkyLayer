@@ -88,16 +88,20 @@ class OpenMeteoProvider(
     }
 
     /**
-     * Hours and days ahead for the widgets (Open-Meteo, whichever provider gives the current
+     * Hours and days ahead for the weather screen and the widgets (Open-Meteo, whichever provider gives the current
      * weather). Times come as Unix seconds, so nothing here depends on the phone's time zone.
      */
     suspend fun fetchForecast(latitude: Double, longitude: Double): WeatherForecast {
         val response: ForecastResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
-            parameter("hourly", "temperature_2m,weather_code,precipitation_probability,is_day")
+            parameter(
+                "hourly",
+                "temperature_2m,weather_code,precipitation_probability,is_day," +
+                    "apparent_temperature,relative_humidity_2m,uv_index"
+            )
             parameter("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max")
-            parameter("forecast_days", 3)
+            parameter("forecast_days", FORECAST_DAYS)
             parameter("timezone", "auto")
             parameter("timeformat", "unixtime")
         }.body()
@@ -114,7 +118,10 @@ class OpenMeteoProvider(
                         isDaylight = block.isDay.getOrNull(i) != 0,
                         windSpeedKmh = 0.0
                     ),
-                    precipitationProbability = block.precipitationProbability.getOrNull(i)?.coerceIn(0, 100)
+                    precipitationProbability = block.precipitationProbability.getOrNull(i)?.coerceIn(0, 100),
+                    apparentTemperatureCelsius = block.apparentTemperature.getOrNull(i),
+                    relativeHumidityPercent = block.relativeHumidity.getOrNull(i)?.coerceIn(0, 100),
+                    uvIndex = block.uvIndex.getOrNull(i)?.coerceAtLeast(0.0)
                 )
             }
         }.orEmpty()
@@ -212,7 +219,10 @@ class OpenMeteoProvider(
         @SerialName("temperature_2m") val temperature2m: List<Double?> = emptyList(),
         @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
         @SerialName("precipitation_probability") val precipitationProbability: List<Int?> = emptyList(),
-        @SerialName("is_day") val isDay: List<Int?> = emptyList()
+        @SerialName("is_day") val isDay: List<Int?> = emptyList(),
+        @SerialName("apparent_temperature") val apparentTemperature: List<Double?> = emptyList(),
+        @SerialName("relative_humidity_2m") val relativeHumidity: List<Int?> = emptyList(),
+        @SerialName("uv_index") val uvIndex: List<Double?> = emptyList()
     )
 
     @Serializable
@@ -248,3 +258,6 @@ class OpenMeteoProvider(
         val longitude: Double
     )
 }
+
+/** Days of forecast: the weather screen lists a week; the widgets use the first three. */
+private const val FORECAST_DAYS = 7

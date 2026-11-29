@@ -3,7 +3,7 @@ package com.savsir.skylayer.domain.model
 import kotlinx.serialization.Serializable
 
 /**
- * The hours and days ahead, for the home screen widgets. Kept apart from [WeatherState]: the
+ * The hours and days ahead, for the weather screen and the home screen widgets. Kept apart from [WeatherState]: the
  * wallpaper never draws it, and it must not take part in [WeatherLevels.settle].
  */
 @Serializable
@@ -44,7 +44,13 @@ data class HourlyForecast(
     val temperatureCelsius: Double,
     val effectType: WeatherEffectType,
     /** Chance of rain or snow in this hour, 0–100; null when the model does not give one. */
-    val precipitationProbability: Int? = null
+    val precipitationProbability: Int? = null,
+    /** "Feels like" temperature; null in forecasts saved before it was fetched. */
+    val apparentTemperatureCelsius: Double? = null,
+    /** Relative humidity, 0–100; null when not given. */
+    val relativeHumidityPercent: Int? = null,
+    /** UV index; null when not given. */
+    val uvIndex: Double? = null
 )
 
 @Serializable

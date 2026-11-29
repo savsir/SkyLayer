@@ -1,9 +1,10 @@
 # SkyLayer
 
-An Android Live Wallpaper app built with Jetpack Compose and `WallpaperService` that overlays animated weather effects and optional foreground subject depth onto your chosen wallpaper.
+An Android weather app built with Jetpack Compose and Material 3 Expressive. Its home screen shows the current weather, the next 24 hours, a 7-day forecast and details (wind, humidity, UV, sunrise/sunset). It also ships a Live Wallpaper (`WallpaperService`) that overlays animated weather effects and optional foreground subject depth onto your chosen wallpaper, set up in the built-in studio.
 
 ## Features
 
+- **Weather Screen:** Material 3 Expressive home screen with the current conditions, an hourly strip, a 7-day forecast with temperature ranges, and detail tiles (wind and direction, humidity, UV index, chance of rain, cloud cover, sunrise/sunset, dust). Pull down to refresh.
 - **Live Weather Effects:** Clear (day/night), partly cloudy, cloudy, fog, drizzle, rain, heavy rain, thunderstorm, and snow animations driven by live weather or preview mode.
 - **Subject Depth Layering:** On-device subject segmentation using ML Kit (`play-services-mlkit-subject-segmentation`) to place weather effects behind foreground subjects.
 - **Weather Providers:**

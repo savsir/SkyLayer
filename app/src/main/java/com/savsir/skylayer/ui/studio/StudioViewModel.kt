@@ -17,6 +17,7 @@ import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WeatherEffectType
+import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
 import com.savsir.skylayer.worker.WeatherSyncWorker
@@ -64,7 +65,9 @@ data class StudioTransientState(
 
 data class StudioUiState(
     val snapshot: SkyLayerSnapshot = SkyLayerSnapshot(),
-    val transient: StudioTransientState = StudioTransientState()
+    val transient: StudioTransientState = StudioTransientState(),
+    /** Hours and days ahead for the weather screen; null before the first forecast. */
+    val forecast: WeatherForecast? = null
 )
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -84,9 +87,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     val uiState: StateFlow<StudioUiState> = combine(
         container.preferences.snapshotFlow,
-        transientState
-    ) { snapshot, transient ->
-        StudioUiState(snapshot = snapshot, transient = transient)
+        transientState,
+        container.preferences.forecastFlow
+    ) { snapshot, transient, forecast ->
+        StudioUiState(snapshot = snapshot, transient = transient, forecast = forecast)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),

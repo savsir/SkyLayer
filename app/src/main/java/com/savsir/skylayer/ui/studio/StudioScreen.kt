@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -58,14 +59,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,51 +76,29 @@ import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.ui.components.WeatherPreviewSurface
 import com.savsir.skylayer.ui.components.iconVector
-import com.savsir.skylayer.ui.sheets.DepthBottomSheet
-import com.savsir.skylayer.ui.sheets.EffectsBottomSheet
-import com.savsir.skylayer.ui.sheets.HowToUseBottomSheet
-import com.savsir.skylayer.ui.sheets.LocationBottomSheet
-import com.savsir.skylayer.ui.sheets.SettingsBottomSheet
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.math.roundToInt
 
+/**
+ * The live wallpaper studio: full-bleed preview with the wallpaper, depth and effect tools. Opened
+ * from the weather screen; its sheets and messages are shown by [SkyLayerSheetHost].
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StudioScreen(
     uiState: StudioUiState,
     wallpaperStorage: WallpaperStorage,
+    snackbarHostState: SnackbarHostState,
+    onBack: () -> Unit,
     onPickWallpaper: () -> Unit,
     onApplyWallpaper: () -> Unit,
     onRequestLocationPermission: () -> Unit,
-    onRequestBackgroundLocationPermission: () -> Unit,
     onApplyLockScreen: () -> Unit,
     viewModel: StudioViewModel
 ) {
-    val context = LocalContext.current
-    val snackbarHostState = remember { SnackbarHostState() }
     val snapshot = uiState.snapshot
     val transient = uiState.transient
     // The day-flow slider moves only the preview's clock: light phase, day/night and moon
-    val previewSnapshot = remember(snapshot, transient.previewTimeOfDayMinutes) {
-        val minutes = transient.previewTimeOfDayMinutes
-        if (minutes == null) {
-            snapshot
-        } else {
-            val atMillis = LocalDate.now()
-                .atStartOfDay(ZoneId.systemDefault())
-                .plusMinutes(minutes.toLong())
-                .toInstant()
-                .toEpochMilli()
-            snapshot.copy(clockOverrideMillis = atMillis)
-        }
-    }
-
-    LaunchedEffect(transient.transientMessageRes) {
-        val msgRes = transient.transientMessageRes ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(context.getString(msgRes))
-        viewModel.clearMessage()
-    }
+    val previewSnapshot = rememberPreviewSnapshot(snapshot, transient.previewTimeOfDayMinutes)
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -146,13 +123,32 @@ fun StudioScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            WeatherStatusPill(
-                snapshot = snapshot,
-                isRefreshing = transient.isRefreshingWeather,
-                onClickPill = { viewModel.openSheet(StudioSheet.LOCATION) },
-                onClickModeBadge = { viewModel.openSheet(StudioSheet.EFFECTS) },
-                onRefresh = { viewModel.refreshWeather() }
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalIconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.home_back)
+                    )
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    WeatherStatusPill(
+                        snapshot = snapshot,
+                        isRefreshing = transient.isRefreshingWeather,
+                        onClickPill = { viewModel.openSheet(StudioSheet.LOCATION) },
+                        onClickModeBadge = { viewModel.openSheet(StudioSheet.EFFECTS) },
+                        onRefresh = { viewModel.refreshWeather() }
+                    )
+                }
+                // Keeps the pill centred against the back button
+                Spacer(Modifier.size(40.dp))
+            }
 
             AnimatedVisibility(
                 visible = !transient.hasLocationPermission &&
@@ -396,12 +392,6 @@ fun StudioScreen(
                             contentDescription = stringResource(R.string.studio_depth_toggle)
                         )
                     }
-                    IconButton(onClick = { viewModel.openSheet(StudioSheet.SETTINGS) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = stringResource(R.string.studio_settings)
-                        )
-                    }
                     IconButton(onClick = { viewModel.openSheet(StudioSheet.HOW_TO_USE) }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
@@ -413,75 +403,10 @@ fun StudioScreen(
         }
         }
     }
-
-    when (transient.activeSheet) {
-        StudioSheet.EFFECTS -> {
-            EffectsBottomSheet(
-                config = snapshot.config,
-                resolvedPreviewEffect = previewSnapshot.studioPreviewEffectType,
-                previewTimeOfDayMinutes = transient.previewTimeOfDayMinutes,
-                onPreviewTimeOfDayChanged = { viewModel.setPreviewTimeOfDay(it) },
-                onDismiss = { viewModel.closeSheet() },
-                onSourceModeChanged = { viewModel.setSourceMode(it) },
-                onPreviewEffectSelected = { viewModel.setPreviewEffect(it) },
-                onPreviewDaylightModeChanged = { viewModel.setPreviewDaylightMode(it) },
-                onIntensityChanged = { viewModel.updateIntensity(it) }
-            )
-        }
-        StudioSheet.DEPTH -> {
-            DepthBottomSheet(
-                config = snapshot.config,
-                onDismiss = { viewModel.closeSheet() },
-                onDepthEnabledChanged = { viewModel.setDepthEnabled(it) },
-                onPickWallpaper = onPickWallpaper
-            )
-        }
-        StudioSheet.LOCATION -> {
-            LocationBottomSheet(
-                settings = snapshot.settings,
-                weather = snapshot.weather,
-                query = transient.cityQuery,
-                results = transient.cityResults,
-                isSearching = transient.isSearchingCities,
-                hasSearched = transient.hasSearchedCities,
-                searchFailed = transient.citySearchFailed,
-                hasLocationPermission = transient.hasLocationPermission,
-                hasBackgroundLocationPermission = transient.hasBackgroundLocationPermission,
-                onDismiss = { viewModel.closeSheet() },
-                onUseGps = { viewModel.setLocationModeGps() },
-                onUseManualCity = { viewModel.setLocationModeManual() },
-                onRequestLocationPermission = onRequestLocationPermission,
-                onRequestBackgroundLocationPermission = onRequestBackgroundLocationPermission,
-                onQueryChange = { q, lang -> viewModel.onCityQueryChanged(q, lang) },
-                onSelectCity = { viewModel.selectManualCity(it) }
-            )
-        }
-        StudioSheet.SETTINGS -> {
-            SettingsBottomSheet(
-                settings = snapshot.settings,
-                config = snapshot.config,
-                onDismiss = { viewModel.closeSheet() },
-                onLanguageChanged = { viewModel.setLanguage(it) },
-                onProviderChanged = { viewModel.setProvider(it) },
-                onSaveApiKey = { viewModel.saveOpenWeatherApiKey(it) },
-                onSyncIntervalChanged = { viewModel.setSyncInterval(it) },
-                onTemperatureUnitChanged = { viewModel.setTemperatureUnit(it) },
-                onEffectDurationChanged = { viewModel.setEffectDuration(it) },
-                onReplayOnHomeReturnChanged = { viewModel.setReplayOnHomeReturn(it) },
-                onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) }
-            )
-        }
-        StudioSheet.HOW_TO_USE -> {
-            HowToUseBottomSheet(
-                onDismiss = { viewModel.closeSheet() }
-            )
-        }
-        null -> Unit
-    }
 }
 
 /** Weather older than this many sync intervals is marked as outdated in the pill. */
-private const val STALE_AFTER_MISSED_SYNCS = 3
+internal const val STALE_AFTER_MISSED_SYNCS = 3
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
