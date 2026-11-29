@@ -24,6 +24,8 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
@@ -55,6 +57,9 @@ import kotlinx.coroutines.flow.first
  * - two rows, narrow (2x2): a square card with the reading, high/low and a strip of three hours
  * - two rows, wide (3x2, 4x2): a rounded card with a header and hourly chips; 4x2 adds the wind
  *   and the next three days
+ * - three rows and up: the square or the card with its hours at a fixed height over a scrolling
+ *   list of the next days (the card's with their chance of rain); taller widgets show more of
+ *   the week
  *
  * [SizeMode.Responsive]: every layout below is composed once per bucket and, from Android 12, the
  * launcher picks the largest one that fits the widget's real size. Exact sizes are not used: some
@@ -117,20 +122,33 @@ private val DAYS_WIDTH = 300.dp
 private val DAYS_PANEL_WIDTH = 130.dp
 
 /**
+ * From this height (three rows and up) the cards stop stretching their hours: chips keep
+ * [TALL_CHIP_HEIGHT] (the square's strip [TALL_STRIP_HEIGHT]) and a scrolling list of the next
+ * days takes the rest. The list shows as many [DAY_ROW_HEIGHT] rows as the real height has room
+ * for, so one bucket per width serves every height from three rows up.
+ */
+private val TALL = 240.dp
+private val TALL_CHIP_HEIGHT = 84.dp
+private val TALL_STRIP_HEIGHT = 64.dp
+private val DAY_ROW_HEIGHT = 34.dp
+
+/**
  * At most 16: the platform limit for size-mapped RemoteViews. Widths step by about 40dp past
- * [WIDE_WIDTH], so a 4-cell widget (300–360dp on phones) gets the hours and days it has room for.
+ * [WIDE_WIDTH], so a 3- or 4-cell widget (250–360dp on phones) gets the hours it has room for.
  */
 private val BUCKETS = setOf(
-    // One row: pill (compact, condition + high/low, then 2, 3 and 4 hours); low and tall
+    // One row: pill (compact, then condition + high/low, then 2, 3 and 4 hours)
     DpSize(110.dp, 48.dp), DpSize(110.dp, 80.dp),
-    DpSize(MEDIUM_WIDTH, 48.dp), DpSize(MEDIUM_WIDTH, 80.dp),
-    DpSize(WIDE_WIDTH, 48.dp), DpSize(WIDE_WIDTH, 80.dp),
+    DpSize(MEDIUM_WIDTH, 80.dp), DpSize(WIDE_WIDTH, 80.dp),
     DpSize(290.dp, 80.dp), DpSize(330.dp, 80.dp),
     // Two rows, narrow: square card, the taller one with a strip of hours
     DpSize(110.dp, TWO_ROWS), DpSize(SQUARE_ROOMY, SQUARE_ROOMY),
     // Two rows, wide: card; taller ones have room for the hourly chips, the widest for the days
-    DpSize(MEDIUM_WIDTH, TWO_ROWS), DpSize(MEDIUM_WIDTH, 150.dp), DpSize(MEDIUM_WIDTH, 170.dp),
-    DpSize(260.dp, 170.dp), DpSize(DAYS_WIDTH, 170.dp), DpSize(330.dp, 170.dp)
+    DpSize(MEDIUM_WIDTH, TWO_ROWS), DpSize(MEDIUM_WIDTH, 170.dp),
+    DpSize(260.dp, 170.dp), DpSize(DAYS_WIDTH, 170.dp),
+    // Three rows and up: hours over a scrolling list of days; 3, 4 and 5 chips in the card
+    DpSize(SQUARE_ROOMY, TALL), DpSize(MEDIUM_WIDTH, TALL),
+    DpSize(260.dp, TALL), DpSize(DAYS_WIDTH, TALL)
 )
 
 @Composable
@@ -243,65 +261,24 @@ private fun SquareLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModi
     val colors = WidgetColors
     val color = colors.onContainer
     val roomy = size.width >= SQUARE_ROOMY && size.height >= SQUARE_ROOMY
+    if (roomy && size.height >= TALL) {
+        TallSquareLayout(data, root)
+        return
+    }
     Column(
         modifier = root
             .background(ImageProvider(R.drawable.widget_shape_card), colorFilter = ColorFilter.tint(colors.container))
             .padding(SQUARE_PADDING)
     ) {
-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(
-                    text = data.temperature,
-                    style = textStyle(color, if (roomy) 30.sp else 26.sp, FontWeight.Medium),
-                    maxLines = 1
-                )
-                if (data.hasWeather) {
-                    Text(text = data.condition, style = textStyle(color, 12.sp, FontWeight.Medium), maxLines = 1)
-                }
-            }
-            WeatherBadge(data, if (roomy) 44.dp else 36.dp)
-        }
+        SquareTop(data, roomy)
         if (roomy && data.hasWeather) {
             // High/low and the chance of rain share one line, the hours take the rest
             Spacer(GlanceModifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                data.highLow?.let {
-                    Text(text = it, style = textStyle(color, 12.sp), maxLines = 1)
-                    Spacer(GlanceModifier.width(8.dp))
-                }
-                data.precipitationToday?.let { IconText(R.drawable.ic_widget_heavy_rain, it, color, 12.sp) }
-            }
+            SquareDetails(data)
             val hours = data.hours.take(3)
             if (hours.isNotEmpty()) {
                 Spacer(GlanceModifier.height(6.dp))
-                Row(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .defaultWeight()
-                        .innerPanel(colors.chip, SQUARE_PADDING)
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    hours.forEach { hour ->
-                        Column(
-                            modifier = GlanceModifier.defaultWeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(text = hour.label, style = textStyle(colors.onChip, 10.sp), maxLines = 1)
-                            Image(
-                                provider = ImageProvider(hour.effect.widgetIconRes()),
-                                contentDescription = null,
-                                modifier = GlanceModifier.size(16.dp),
-                                colorFilter = ColorFilter.tint(colors.onChip)
-                            )
-                            Text(
-                                text = hour.temperature,
-                                style = textStyle(colors.onChip, 12.sp, FontWeight.Medium),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
+                SquareHourStrip(hours, GlanceModifier.fillMaxWidth().defaultWeight())
             }
         } else {
             // Details sit at the bottom, so the card has no empty band under them
@@ -312,13 +289,117 @@ private fun SquareLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModi
     }
 }
 
+/** The square's top: temperature and condition, with the badge beside them. */
+@Composable
+private fun SquareTop(data: WeatherWidgetData, roomy: Boolean) {
+    val color = WidgetColors.onContainer
+    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Text(
+                text = data.temperature,
+                style = textStyle(color, if (roomy) 30.sp else 26.sp, FontWeight.Medium),
+                maxLines = 1
+            )
+            if (data.hasWeather) {
+                Text(text = data.condition, style = textStyle(color, 12.sp, FontWeight.Medium), maxLines = 1)
+            }
+        }
+        WeatherBadge(data, if (roomy) 44.dp else 36.dp)
+    }
+}
+
+/** Today's high/low and chance of rain on one line. */
+@Composable
+private fun SquareDetails(data: WeatherWidgetData) {
+    val color = WidgetColors.onContainer
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        data.highLow?.let {
+            Text(text = it, style = textStyle(color, 12.sp), maxLines = 1)
+            Spacer(GlanceModifier.width(8.dp))
+        }
+        data.precipitationToday?.let { IconText(R.drawable.ic_widget_heavy_rain, it, color, 12.sp) }
+    }
+}
+
+/** The next hours side by side on one panel: time, icon and temperature. */
+@Composable
+private fun SquareHourStrip(hours: List<WeatherWidgetHour>, modifier: GlanceModifier) {
+    val colors = WidgetColors
+    Row(
+        modifier = modifier
+            .innerPanel(colors.chip, SQUARE_PADDING)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        hours.forEach { hour ->
+            Column(
+                modifier = GlanceModifier.defaultWeight(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(text = hour.label, style = textStyle(colors.onChip, 10.sp), maxLines = 1)
+                Image(
+                    provider = ImageProvider(hour.effect.widgetIconRes()),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(16.dp),
+                    colorFilter = ColorFilter.tint(colors.onChip)
+                )
+                Text(
+                    text = hour.temperature,
+                    style = textStyle(colors.onChip, 12.sp, FontWeight.Medium),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The square three rows and up (2x3, 2x4): the strip of hours keeps [TALL_STRIP_HEIGHT] and a
+ * scrolling list of the next days fills the rest.
+ */
+@Composable
+private fun TallSquareLayout(data: WeatherWidgetData, root: GlanceModifier) {
+    val colors = WidgetColors
+    Column(
+        modifier = root
+            .background(ImageProvider(R.drawable.widget_shape_card), colorFilter = ColorFilter.tint(colors.container))
+            .padding(SQUARE_PADDING)
+    ) {
+        SquareTop(data, roomy = true)
+        if (!data.hasWeather) {
+            Spacer(GlanceModifier.defaultWeight())
+            SecondLine(data, colors.onContainer)
+            return@Column
+        }
+        Spacer(GlanceModifier.height(4.dp))
+        SquareDetails(data)
+        val hours = data.hours.take(3)
+        if (hours.isNotEmpty()) {
+            Spacer(GlanceModifier.height(6.dp))
+            SquareHourStrip(hours, GlanceModifier.fillMaxWidth().height(TALL_STRIP_HEIGHT))
+        }
+        if (data.days.isNotEmpty()) {
+            Spacer(GlanceModifier.height(6.dp))
+            DayList(
+                data.days,
+                showChance = false,
+                cardPadding = SQUARE_PADDING,
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight()
+            )
+        }
+    }
+}
+
 // ---- Two rows, wide: card with hourly chips -------------------------------------------------
 
 @Composable
 private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier) {
     val colors = WidgetColors
-    val color = colors.onContainer
     val wide = size.width >= WIDE_WIDTH
+    if (size.height >= TALL) {
+        TallCardLayout(data, size, root)
+        return
+    }
     // Room left for the chips under the 46dp header, the 10dp gap and the 14dp padding
     val chipHeight = size.height - 84.dp
     Column(
@@ -326,32 +407,7 @@ private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifi
             .background(ImageProvider(R.drawable.widget_shape_card), colorFilter = ColorFilter.tint(colors.container))
             .padding(CARD_PADDING)
     ) {
-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            WeatherBadge(data, 46.dp)
-            Spacer(GlanceModifier.width(10.dp))
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                Text(text = data.temperature, style = textStyle(color, 28.sp, FontWeight.Medium), maxLines = 1)
-                if (data.hasWeather) {
-                    Text(text = data.conditionAndPlace, style = textStyle(color, 12.sp), maxLines = 1)
-                } else {
-                    SecondLine(data, color)
-                }
-            }
-            if (data.hasWeather) {
-                Spacer(GlanceModifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    data.highLow?.takeUnless { size.width >= DAYS_WIDTH && data.days.size >= 2 }?.let {
-                        Text(text = it, style = textStyle(color, 13.sp, FontWeight.Medium), maxLines = 1)
-                    }
-                    data.precipitationToday?.let {
-                        IconText(R.drawable.ic_widget_heavy_rain, it, color, 13.sp)
-                    }
-                    if (wide) {
-                        IconText(R.drawable.ic_widget_wind, data.wind, color, 13.sp)
-                    }
-                }
-            }
-        }
+        CardHeader(data, showHighLow = !(size.width >= DAYS_WIDTH && data.days.size >= 2), showWind = wide)
 
         // Chips always show the weather icon; without room for it the card shows only the header
         val content = when {
@@ -376,7 +432,7 @@ private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifi
                 }
                 if (showDays) {
                     Box(modifier = GlanceModifier.width(DAYS_PANEL_WIDTH).fillMaxHeight().padding(start = 3.dp)) {
-                        DaysPanel(data.days)
+                        DaysPanel(data.days.take(SIDE_PANEL_DAYS))
                     }
                 }
             }
@@ -384,14 +440,109 @@ private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifi
     }
 }
 
+/** Days in the side panel of the two-row card. */
+private const val SIDE_PANEL_DAYS = 3
+
 private enum class ChipContent { FULL, NO_CHANCE }
 
+/** The card's top row: badge, temperature and place, then today's details on the right. */
+@Composable
+private fun CardHeader(data: WeatherWidgetData, showHighLow: Boolean, showWind: Boolean) {
+    val color = WidgetColors.onContainer
+    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        WeatherBadge(data, 46.dp)
+        Spacer(GlanceModifier.width(10.dp))
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Text(text = data.temperature, style = textStyle(color, 28.sp, FontWeight.Medium), maxLines = 1)
+            if (data.hasWeather) {
+                Text(text = data.conditionAndPlace, style = textStyle(color, 12.sp), maxLines = 1)
+            } else {
+                SecondLine(data, color)
+            }
+        }
+        if (data.hasWeather) {
+            Spacer(GlanceModifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                data.highLow?.takeIf { showHighLow }?.let {
+                    Text(text = it, style = textStyle(color, 13.sp, FontWeight.Medium), maxLines = 1)
+                }
+                data.precipitationToday?.let {
+                    IconText(R.drawable.ic_widget_heavy_rain, it, color, 13.sp)
+                }
+                if (showWind) {
+                    IconText(R.drawable.ic_widget_wind, data.wind, color, 13.sp)
+                }
+            }
+        }
+    }
+}
 
-/** Today and the next days, one row each: name, icon, high and low. */
+// ---- Three rows and up: chips over a list of days ------------------------------------------------
+
+/**
+ * The tall card: chips keep their size instead of stretching, and a scrolling list of the next
+ * days (up to a week) takes the height that is left, showing as many as the real height fits.
+ */
+@Composable
+private fun TallCardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier) {
+    val colors = WidgetColors
+    val showDays = data.days.size >= 2
+    // Each chip wants about 52dp of width; nothing sits beside them here
+    val chipCount = ((size.width - 22.dp) / 52.dp).toInt().coerceIn(3, WeatherWidgetData.MAX_HOURS)
+    val hours = data.hours.take(chipCount)
+    Column(
+        modifier = root
+            .background(ImageProvider(R.drawable.widget_shape_card), colorFilter = ColorFilter.tint(colors.container))
+            .padding(CARD_PADDING)
+    ) {
+        CardHeader(data, showHighLow = !showDays, showWind = size.width >= WIDE_WIDTH)
+        if (hours.isNotEmpty()) {
+            Spacer(GlanceModifier.height(8.dp))
+            Row(modifier = GlanceModifier.fillMaxWidth().height(TALL_CHIP_HEIGHT)) {
+                hours.forEach { hour ->
+                    Box(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(horizontal = 3.dp)) {
+                        HourChip(hour, ChipContent.FULL)
+                    }
+                }
+            }
+        }
+        if (showDays) {
+            Spacer(GlanceModifier.height(8.dp))
+            Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(horizontal = 3.dp)) {
+                DayList(data.days, showChance = true, cardPadding = CARD_PADDING, modifier = GlanceModifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+/**
+ * The days on a panel that fills the space it is given: rows of [DAY_ROW_HEIGHT] in a list the
+ * launcher scrolls, so the real height decides how many show. Rows inside a list do not pass
+ * clicks to the card, so each opens the app itself.
+ */
+@Composable
+private fun DayList(days: List<WeatherWidgetDay>, showChance: Boolean, cardPadding: Dp, modifier: GlanceModifier) {
+    val colors = WidgetColors
+    Box(modifier = modifier.innerPanel(colors.chip, cardPadding).padding(horizontal = 10.dp, vertical = 2.dp)) {
+        LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
+            items(days) { day ->
+                DayRow(
+                    day,
+                    showChance,
+                    GlanceModifier
+                        .fillMaxWidth()
+                        .height(DAY_ROW_HEIGHT)
+                        .clickable(actionStartActivity<MainActivity>())
+                )
+            }
+        }
+    }
+}
+
+/** Today and the next days in the two-row card's side panel, sharing its height evenly. */
 @Composable
 private fun DaysPanel(days: List<WeatherWidgetDay>) {
     val colors = WidgetColors
-    val color = colors.onChip
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -400,28 +551,36 @@ private fun DaysPanel(days: List<WeatherWidgetDay>) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         days.forEach { day ->
-            Row(
-                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = day.label,
-                    style = textStyle(color, 12.sp, FontWeight.Medium),
-                    maxLines = 1,
-                    modifier = GlanceModifier.defaultWeight()
-                )
-                Image(
-                    provider = ImageProvider(day.effect.widgetIconRes()),
-                    contentDescription = null,
-                    modifier = GlanceModifier.size(16.dp),
-                    colorFilter = ColorFilter.tint(color)
-                )
-                Spacer(GlanceModifier.width(6.dp))
-                Text(text = day.high, style = textStyle(color, 12.sp, FontWeight.Medium), maxLines = 1)
-                Spacer(GlanceModifier.width(4.dp))
-                Text(text = day.low, style = textStyle(color, 12.sp), maxLines = 1)
-            }
+            DayRow(day, showChance = false, GlanceModifier.fillMaxWidth().defaultWeight())
         }
+    }
+}
+
+/** One day: name, icon, high and low; with [showChance], its chance of rain or snow before the icon. */
+@Composable
+private fun DayRow(day: WeatherWidgetDay, showChance: Boolean, modifier: GlanceModifier) {
+    val color = WidgetColors.onChip
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = day.label,
+            style = textStyle(color, 12.sp, FontWeight.Medium),
+            maxLines = 1,
+            modifier = GlanceModifier.defaultWeight()
+        )
+        if (showChance && day.precipitation != null) {
+            Text(text = day.precipitation, style = textStyle(color, 11.sp), maxLines = 1)
+            Spacer(GlanceModifier.width(6.dp))
+        }
+        Image(
+            provider = ImageProvider(day.effect.widgetIconRes()),
+            contentDescription = null,
+            modifier = GlanceModifier.size(16.dp),
+            colorFilter = ColorFilter.tint(color)
+        )
+        Spacer(GlanceModifier.width(6.dp))
+        Text(text = day.high, style = textStyle(color, 12.sp, FontWeight.Medium), maxLines = 1)
+        Spacer(GlanceModifier.width(4.dp))
+        Text(text = day.low, style = textStyle(color, 12.sp), maxLines = 1)
     }
 }
 

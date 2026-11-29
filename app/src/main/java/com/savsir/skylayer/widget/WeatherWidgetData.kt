@@ -34,8 +34,8 @@ internal data class WeatherWidgetData(
         /** The most hours any layout shows (the widest card). */
         const val MAX_HOURS = 6
 
-        /** Days in the 4x2 card: today and the two after it. */
-        const val MAX_DAYS = 3
+        /** The most days any layout shows: a week, in the tallest card. */
+        const val MAX_DAYS = 7
 
         fun from(
             context: Context,
@@ -84,7 +84,8 @@ internal data class WeatherWidgetData(
                         else formatter.format(Instant.ofEpochMilli(day.startMillis)),
                         effect = day.effectType ?: if (isToday) effect else WeatherEffectType.CLOUDY,
                         high = formatTemperature(day.maxCelsius, unit),
-                        low = formatTemperature(day.minCelsius, unit)
+                        low = formatTemperature(day.minCelsius, unit),
+                        precipitation = day.precipitationProbabilityMax?.let { precipitationText(context, it) }
                     )
                 }
             }.orEmpty()
@@ -134,7 +135,9 @@ internal data class WeatherWidgetDay(
     val label: String,
     val effect: WeatherEffectType,
     val high: String,
-    val low: String
+    val low: String,
+    /** The day's highest chance of rain or snow, e.g. "%80"; null when not given. */
+    val precipitation: String?
 )
 
 @DrawableRes
