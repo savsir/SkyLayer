@@ -105,8 +105,6 @@ private object WidgetColors {
     val onBadge = ColorProvider(R.color.widget_on_badge)
     val chip = ColorProvider(R.color.widget_chip)
     val onChip = ColorProvider(R.color.widget_on_chip)
-    val chipNow = ColorProvider(R.color.widget_chip_now)
-    val onChipNow = ColorProvider(R.color.widget_on_chip_now)
 }
 
 // Size classes, declared before BUCKETS: top-level values initialize in file order.
@@ -587,9 +585,8 @@ private fun DayRow(day: WeatherWidgetDay, showChance: Boolean, modifier: GlanceM
 @Composable
 private fun HourChip(hour: WeatherWidgetHour, content: ChipContent) {
     val colors = WidgetColors
-    // The current hour stands out in the accent color
-    val background = if (hour.isNow) colors.chipNow else colors.chip
-    val color = if (hour.isNow) colors.onChipNow else colors.onChip
+    val background = colors.chip
+    val color = colors.onChip
     Column(
         modifier = GlanceModifier
             .fillMaxSize()

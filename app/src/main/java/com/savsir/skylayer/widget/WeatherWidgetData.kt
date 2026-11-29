@@ -55,21 +55,18 @@ internal data class WeatherWidgetData(
                     .ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h a")
                     .withLocale(context.resources.configuration.locales[0])
                     .withZone(zone)
-                fc.hoursFrom(nowMillis, MAX_HOURS).mapIndexed { index, hour ->
-                    val isNow = index == 0 && hour.timeMillis <= nowMillis
-                    WeatherWidgetHour(
-                        label = if (isNow) context.getString(R.string.widget_now)
-                        else formatter.format(Instant.ofEpochMilli(hour.timeMillis)),
-                        // The current hour shows the live reading, like the rest of the widget
-                        effect = if (isNow && hasWeather) effect else hour.effectType,
-                        temperature = formatTemperature(
-                            if (isNow && hasWeather) weather.temperatureCelsius else hour.temperatureCelsius,
-                            unit
-                        ),
-                        precipitation = hour.precipitationProbability?.let { precipitationText(context, it) },
-                        isNow = isNow
-                    )
-                }
+                // The hour already under way is the reading at the top, so the list starts at the next one
+                fc.hoursFrom(nowMillis, MAX_HOURS + 1)
+                    .filter { it.timeMillis > nowMillis }
+                    .take(MAX_HOURS)
+                    .map { hour ->
+                        WeatherWidgetHour(
+                            label = formatter.format(Instant.ofEpochMilli(hour.timeMillis)),
+                            effect = hour.effectType,
+                            temperature = formatTemperature(hour.temperatureCelsius, unit),
+                            precipitation = hour.precipitationProbability?.let { precipitationText(context, it) }
+                        )
+                    }
             }.orEmpty()
 
             val days = forecast?.let { fc ->
@@ -127,8 +124,7 @@ internal data class WeatherWidgetHour(
     val label: String,
     val effect: WeatherEffectType,
     val temperature: String,
-    val precipitation: String?,
-    val isNow: Boolean
+    val precipitation: String?
 )
 
 internal data class WeatherWidgetDay(

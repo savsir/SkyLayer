@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Weather widget colors. Before Android 12, light: the app's own scheme -->
+<!-- Weather widget colors. Before Android 12, light: the app's own scheme, text and icons in primary blue tones instead of near black -->
 <resources>
     <color name="widget_container">#FFD3E4FF</color>
-    <color name="widget_on_container">#FF051C34</color>
+    <color name="widget_on_container">#FF00468C</color>
     <color name="widget_badge">#FF1F5FA9</color>
     <color name="widget_on_badge">#FFFFFFFF</color>
     <color name="widget_chip">#FFF8F9FF</color>
-    <color name="widget_on_chip">#FF191C22</color>
-    <color name="widget_chip_now">#FF1F5FA9</color>
-    <color name="widget_on_chip_now">#FFFFFFFF</color>
+    <color name="widget_on_chip">#FF1F5FA9</color>
 </resources>

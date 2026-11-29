@@ -7,6 +7,4 @@
     <color name="widget_on_badge">#FF003063</color>
     <color name="widget_chip">#FF374861</color>
     <color name="widget_on_chip">#FFEAF1FF</color>
-    <color name="widget_chip_now">#FFA9C7FF</color>
-    <color name="widget_on_chip_now">#FF003063</color>
 </resources>
