@@ -5,6 +5,8 @@ import com.savsir.skylayer.data.location.LocationTracker
 import com.savsir.skylayer.domain.model.AirQuality
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.PlaceWeather
+import com.savsir.skylayer.domain.model.SavedPlace
 import com.savsir.skylayer.domain.model.WeatherLevels
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import kotlinx.coroutines.CancellationException
@@ -107,6 +109,35 @@ class WeatherRepository(
             preferences.saveWeatherState(state)
             WeatherRefresh(state = state, apiKeyRejected = apiKeyRejected)
         }
+    }
+
+    /**
+     * Fetches the weather of a saved place from Open-Meteo and stores it in the places cache only.
+     * Never touches the wallpaper's weather or the widget forecast.
+     *
+     * Fails when the current weather cannot be fetched; air quality and forecast are optional.
+     * Cancellation is rethrown, never reported as a failure.
+     */
+    suspend fun refreshPlace(place: SavedPlace): Result<PlaceWeather> {
+        val fetched = runCatching {
+            openMeteoProvider.fetchCurrentWeather(place.latitude, place.longitude, place.name)
+        }
+        (fetched.exceptionOrNull() as? CancellationException)?.let { throw it }
+        val state = fetched.getOrElse { return Result.failure(it) }
+
+        val air: AirQuality? = runCatching { openMeteoProvider.fetchAirQuality(place.latitude, place.longitude) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+        val forecast = runCatching { openMeteoProvider.fetchForecast(place.latitude, place.longitude) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+
+        val value = PlaceWeather(
+            weather = state.copy(dustMicrograms = air?.dust),
+            forecast = forecast?.copy(airQuality = air)
+        )
+        preferences.savePlaceWeather(place.id, value)
+        return Result.success(value)
     }
 
     suspend fun searchCities(query: String, languageTag: String): Result<List<CitySearchResult>> {

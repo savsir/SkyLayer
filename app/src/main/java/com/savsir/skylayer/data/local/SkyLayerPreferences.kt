@@ -19,7 +19,10 @@ import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.domain.model.EffectSourceMode
 import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.PlaceWeather
 import com.savsir.skylayer.domain.model.PreviewDaylightMode
+import com.savsir.skylayer.domain.model.SavedPlace
+import com.savsir.skylayer.domain.model.SavedPlaces
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.PrecipitationUnit
@@ -38,6 +41,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.IOException
 
@@ -117,6 +123,10 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_HEAT_LEVEL = intPreferencesKey("weather_heat_level")
         /** [WeatherForecast] as JSON, for the home screen widgets. */
         val WEATHER_FORECAST_JSON = stringPreferencesKey("weather_forecast_json")
+        /** [SavedPlace] list as JSON, in page order. */
+        val SAVED_PLACES_JSON = stringPreferencesKey("saved_places_json")
+        /** [PlaceWeather] by [SavedPlace.id] as JSON; never read by the wallpaper or the widgets. */
+        val PLACE_WEATHER_JSON = stringPreferencesKey("place_weather_json")
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
@@ -213,6 +223,41 @@ class SkyLayerPreferences(private val context: Context) {
     suspend fun saveForecast(forecast: WeatherForecast) {
         safeEdit { prefs ->
             prefs[Keys.WEATHER_FORECAST_JSON] = forecastJson.encodeToString(WeatherForecast.serializer(), forecast)
+        }
+    }
+
+    /** The places kept beside the current location; empty when none (or if they cannot be read). */
+    val savedPlacesFlow: Flow<List<SavedPlace>> = safeData
+        .map { prefs -> prefs[Keys.SAVED_PLACES_JSON] }
+        .distinctUntilChanged()
+        .map { raw -> decodePlaces(raw) }
+
+    /** The last weather of each saved place by [SavedPlace.id]; empty if it cannot be read. */
+    val placeWeatherFlow: Flow<Map<String, PlaceWeather>> = safeData
+        .map { prefs -> prefs[Keys.PLACE_WEATHER_JSON] }
+        .distinctUntilChanged()
+        .map { raw -> decodePlaceWeather(raw) }
+
+    /** Changes the saved places and, in the same write, drops the weather of removed ones. */
+    suspend fun updateSavedPlaces(transform: (List<SavedPlace>) -> List<SavedPlace>) {
+        safeEdit { prefs ->
+            val updated = transform(decodePlaces(prefs[Keys.SAVED_PLACES_JSON]))
+            prefs[Keys.SAVED_PLACES_JSON] = forecastJson.encodeToString(placesSerializer, updated)
+            val cache = SavedPlaces.pruneCache(decodePlaceWeather(prefs[Keys.PLACE_WEATHER_JSON]), updated)
+            prefs[Keys.PLACE_WEATHER_JSON] = forecastJson.encodeToString(placeWeatherSerializer, cache)
+        }
+    }
+
+    /**
+     * Stores the weather of one saved place. Dropped when the place was removed while its weather
+     * was being fetched, so the cache never outlives the list.
+     */
+    suspend fun savePlaceWeather(id: String, value: PlaceWeather) {
+        safeEdit { prefs ->
+            val places = decodePlaces(prefs[Keys.SAVED_PLACES_JSON])
+            if (places.none { it.id == id }) return@safeEdit
+            val cache = decodePlaceWeather(prefs[Keys.PLACE_WEATHER_JSON]) + (id to value)
+            prefs[Keys.PLACE_WEATHER_JSON] = forecastJson.encodeToString(placeWeatherSerializer, cache)
         }
     }
 
@@ -397,6 +442,15 @@ class SkyLayerPreferences(private val context: Context) {
     }
 
     private val forecastJson = Json { ignoreUnknownKeys = true }
+
+    private val placesSerializer = ListSerializer(SavedPlace.serializer())
+    private val placeWeatherSerializer = MapSerializer(String.serializer(), PlaceWeather.serializer())
+
+    private fun decodePlaces(raw: String?): List<SavedPlace> =
+        raw?.let { runCatching { forecastJson.decodeFromString(placesSerializer, it) }.getOrNull() }.orEmpty()
+
+    private fun decodePlaceWeather(raw: String?): Map<String, PlaceWeather> =
+        raw?.let { runCatching { forecastJson.decodeFromString(placeWeatherSerializer, it) }.getOrNull() }.orEmpty()
 
     private fun <T : Any> MutablePreferences.putOrRemove(key: Preferences.Key<T>, value: T?) {
         if (value != null) this[key] = value else remove(key)

@@ -5,11 +5,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.ui.sheets.DepthBottomSheet
 import com.savsir.skylayer.ui.sheets.EffectsBottomSheet
 import com.savsir.skylayer.ui.sheets.HowToUseBottomSheet
 import com.savsir.skylayer.ui.sheets.LocationBottomSheet
+import com.savsir.skylayer.ui.sheets.PlacesBottomSheet
 import com.savsir.skylayer.ui.sheets.SettingsBottomSheet
 import java.time.LocalDate
 import java.time.ZoneId
@@ -120,6 +123,25 @@ fun SkyLayerSheetHost(
         StudioSheet.HOW_TO_USE -> {
             HowToUseBottomSheet(
                 onDismiss = { viewModel.closeSheet() }
+            )
+        }
+        StudioSheet.PLACES -> {
+            PlacesBottomSheet(
+                currentLocationName = snapshot.weather.locationName.takeIf { it.isNotBlank() }
+                    ?: snapshot.settings.manualCityName.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.studio_weather_unknown_location),
+                places = uiState.savedPlaces,
+                query = transient.cityQuery,
+                results = transient.cityResults,
+                isSearching = transient.isSearchingCities,
+                hasSearched = transient.hasSearchedCities,
+                searchFailed = transient.citySearchFailed,
+                onDismiss = { viewModel.closeSheet() },
+                onOpenCurrentLocation = { viewModel.openSheet(StudioSheet.LOCATION) },
+                onSelectPage = { viewModel.selectPlacePage(it) },
+                onRemovePlace = { viewModel.removePlace(it) },
+                onQueryChange = { q, lang -> viewModel.onCityQueryChanged(q, lang) },
+                onAddPlace = { viewModel.addPlace(it) }
             )
         }
         null -> Unit

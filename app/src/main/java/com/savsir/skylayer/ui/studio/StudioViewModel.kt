@@ -12,6 +12,9 @@ import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.domain.model.EffectSourceMode
 import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.PlaceWeather
+import com.savsir.skylayer.domain.model.SavedPlace
+import com.savsir.skylayer.domain.model.SavedPlaces
 import com.savsir.skylayer.domain.model.PreviewDaylightMode
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.SyncInterval
@@ -27,8 +30,11 @@ import com.savsir.skylayer.worker.WeatherSyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -43,7 +49,8 @@ enum class StudioSheet {
     DEPTH,
     LOCATION,
     SETTINGS,
-    HOW_TO_USE
+    HOW_TO_USE,
+    PLACES
 }
 
 data class StudioTransientState(
@@ -64,14 +71,20 @@ data class StudioTransientState(
      * slider; null follows the clock. Only the preview: never stored, never on the wallpaper.
      */
     val previewTimeOfDayMinutes: Int? = null,
-    val isOnline: Boolean = true
+    val isOnline: Boolean = true,
+    /** Saved places whose weather is being fetched right now. */
+    val refreshingPlaceIds: Set<String> = emptySet()
 )
 
 data class StudioUiState(
     val snapshot: SkyLayerSnapshot = SkyLayerSnapshot(),
     val transient: StudioTransientState = StudioTransientState(),
     /** Hours and days ahead for the weather screen; null before the first forecast. */
-    val forecast: WeatherForecast? = null
+    val forecast: WeatherForecast? = null,
+    /** Places shown as extra home pages after the current location, in page order. */
+    val savedPlaces: List<SavedPlace> = emptyList(),
+    /** Last weather of each saved place by [SavedPlace.id]; never the wallpaper's weather. */
+    val placeWeather: Map<String, PlaceWeather> = emptyMap()
 )
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -88,13 +101,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private var citySearchJob: Job? = null
     private var refreshJob: Job? = null
+    private val placeRefreshJobs = mutableMapOf<String, Job>()
+
+    private val pageRequestFlow = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+
+    /** Home pager pages to scroll to, picked in the places sheet (0 is the current location). */
+    val pageRequests: SharedFlow<Int> = pageRequestFlow.asSharedFlow()
 
     val uiState: StateFlow<StudioUiState> = combine(
         container.preferences.snapshotFlow,
         transientState,
-        container.preferences.forecastFlow
-    ) { snapshot, transient, forecast ->
-        StudioUiState(snapshot = snapshot, transient = transient, forecast = forecast)
+        container.preferences.forecastFlow,
+        container.preferences.savedPlacesFlow,
+        container.preferences.placeWeatherFlow
+    ) { snapshot, transient, forecast, places, placeWeather ->
+        StudioUiState(
+            snapshot = snapshot,
+            transient = transient,
+            forecast = forecast,
+            savedPlaces = places,
+            placeWeather = placeWeather
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -279,7 +306,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openSheet(sheet: StudioSheet) {
-        transientState.update { it.copy(activeSheet = sheet) }
+        val startsSearch = sheet == StudioSheet.LOCATION || sheet == StudioSheet.PLACES
+        // Both sheets share the city search; each opens with an empty one, not the other's results
+        if (startsSearch) citySearchJob?.cancel()
+        transientState.update {
+            if (startsSearch) {
+                it.copy(
+                    activeSheet = sheet,
+                    cityQuery = "",
+                    cityResults = emptyList(),
+                    isSearchingCities = false,
+                    hasSearchedCities = false,
+                    citySearchFailed = false
+                )
+            } else {
+                it.copy(activeSheet = sheet)
+            }
+        }
     }
 
     fun setPreviewTimeOfDay(minutes: Int?) {
@@ -508,7 +551,75 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             refreshWeather()
         }
     }
+
+    /** Saves a city from the places sheet's search and fetches its weather; the sheet stays open. */
+    fun addPlace(result: CitySearchResult) {
+        val place = SavedPlaces.fromSearch(result)
+        viewModelScope.launch {
+            container.preferences.updateSavedPlaces { SavedPlaces.add(it, place) }
+            refreshPlace(place.id)
+        }
+    }
+
+    fun removePlace(id: String) {
+        placeRefreshJobs.remove(id)?.cancel()
+        transientState.update { it.copy(refreshingPlaceIds = it.refreshingPlaceIds - id) }
+        viewModelScope.launch {
+            container.preferences.updateSavedPlaces { SavedPlaces.remove(it, id) }
+        }
+    }
+
+    /** Closes the places sheet and asks the home pager to show [page]. */
+    fun selectPlacePage(page: Int) {
+        closeSheet()
+        pageRequestFlow.tryEmit(page)
+    }
+
+    /**
+     * Fetches a saved place's weather into the places cache; the wallpaper and the widgets keep
+     * following the current location. A refresh already running for the place is left to finish.
+     */
+    fun refreshPlace(id: String) {
+        if (placeRefreshJobs[id]?.isActive == true) return
+        placeRefreshJobs[id] = viewModelScope.launch {
+            val place = container.preferences.savedPlacesFlow.first().firstOrNull { it.id == id }
+                ?: return@launch
+            transientState.update { it.copy(refreshingPlaceIds = it.refreshingPlaceIds + id) }
+            try {
+                val result = container.weatherRepository.refreshPlace(place)
+                ensureActive()
+                if (result.isFailure) {
+                    transientState.update {
+                        it.copy(
+                            transientMessageRes = if (container.connectivityObserver.isOnlineNow()) {
+                                R.string.studio_weather_error
+                            } else {
+                                R.string.home_offline_refresh_failed
+                            }
+                        )
+                    }
+                }
+            } finally {
+                transientState.update { it.copy(refreshingPlaceIds = it.refreshingPlaceIds - id) }
+            }
+        }
+    }
+
+    /** Refreshes a saved place when online and its weather is missing or older than half an hour. */
+    fun refreshPlaceIfOld(id: String) {
+        viewModelScope.launch {
+            val cached = container.preferences.placeWeatherFlow.first()[id]
+            val isOld = cached == null ||
+                System.currentTimeMillis() - cached.weather.updatedAtMillis > PLACE_MAX_AGE_MS
+            if (isOld && container.connectivityObserver.isOnlineNow()) {
+                refreshPlace(id)
+            }
+        }
+    }
 }
+
+/** A saved place's weather older than this is fetched again when its page is shown. */
+private const val PLACE_MAX_AGE_MS = 30 * 60_000L
 
 /** Range of the Studio's day-flow slider. */
 const val MINUTES_PER_DAY = 24 * 60

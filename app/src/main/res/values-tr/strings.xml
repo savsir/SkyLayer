@@ -236,4 +236,9 @@
     <string name="home_offline_refresh_failed">İnternet bağlantısı yok</string>
     <string name="home_offline_banner">Çevrimdışı · %1$s alınan veriler gösteriliyor</string>
     <string name="home_stale_banner">%1$s beri güncellenmedi</string>
+    <string name="sheet_places_title">Konumlar</string>
+    <string name="places_current_row">Mevcut konum · duvar kâğıdını belirler</string>
+    <string name="places_full">En fazla 10 konum kaydedebilirsin</string>
+    <string name="places_add_title">Konum ekle</string>
+    <string name="places_remove">%1$s konumunu kaldır</string>
 </resources>

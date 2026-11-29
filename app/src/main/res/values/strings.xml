@@ -237,4 +237,9 @@
     <string name="home_offline_refresh_failed">No internet connection</string>
     <string name="home_offline_banner">Offline · showing data from %1$s</string>
     <string name="home_stale_banner">Not updated since %1$s</string>
+    <string name="sheet_places_title">Places</string>
+    <string name="places_current_row">Current location · drives the wallpaper</string>
+    <string name="places_full">You can keep up to 10 places</string>
+    <string name="places_add_title">Add a place</string>
+    <string name="places_remove">Remove %1$s</string>
 </resources>
