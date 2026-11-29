@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.EffectDuration
@@ -31,6 +32,7 @@ import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
+import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherLevels
@@ -142,6 +144,9 @@ class SkyLayerPreferences(private val context: Context) {
         val PRECIPITATION_UNIT = stringPreferencesKey("precipitation_unit")
         val EFFECT_DURATION_SECONDS = intPreferencesKey("effect_duration_seconds")
         val REPLAY_ON_HOME_RETURN = booleanPreferencesKey("replay_on_home_return")
+        val ENABLED_ALERTS = stringSetPreferencesKey("enabled_alerts")
+        /** When each [WeatherAlertType] was last sent, as a JSON map of type name to epoch millis. */
+        val ALERT_LAST_SENT_JSON = stringPreferencesKey("alert_last_sent_json")
         val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
         val LAST_KNOWN_UPDATE_TIME = longPreferencesKey("last_known_update_time")
         // Kept as a string key from the first version (stored "LOCK"); present = feature on
@@ -207,7 +212,8 @@ class SkyLayerPreferences(private val context: Context) {
                 pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
                 precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
                 effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
-                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
+                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
+                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS])
             )
         )
     }
@@ -371,7 +377,8 @@ class SkyLayerPreferences(private val context: Context) {
                 pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
                 precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
                 effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
-                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false
+                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
+                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS])
             )
             val updated = transform(current)
             prefs[Keys.LANGUAGE] = updated.language.name
@@ -396,6 +403,22 @@ class SkyLayerPreferences(private val context: Context) {
             prefs[Keys.PRECIPITATION_UNIT] = updated.precipitationUnit.name
             prefs[Keys.EFFECT_DURATION_SECONDS] = updated.effectDuration.seconds
             prefs[Keys.REPLAY_ON_HOME_RETURN] = updated.replayOnHomeReturn
+            prefs[Keys.ENABLED_ALERTS] = updated.enabledAlerts.mapTo(HashSet()) { it.name }
+        }
+    }
+
+    /** When each alert type was last sent; types never sent (or no longer known) are missing. */
+    suspend fun getAlertLastSent(): Map<WeatherAlertType, Long> =
+        decodeAlertLastSent(safeData.first()[Keys.ALERT_LAST_SENT_JSON])
+            .mapNotNull { (name, millis) -> alertTypeOrNull(name)?.let { it to millis } }
+            .toMap()
+
+    suspend fun markAlertsSent(types: Collection<WeatherAlertType>, atMillis: Long) {
+        if (types.isEmpty()) return
+        safeEdit { prefs ->
+            val sent = decodeAlertLastSent(prefs[Keys.ALERT_LAST_SENT_JSON]).toMutableMap()
+            types.forEach { sent[it.name] = atMillis }
+            prefs[Keys.ALERT_LAST_SENT_JSON] = forecastJson.encodeToString(alertLastSentSerializer, sent)
         }
     }
 
@@ -445,6 +468,18 @@ class SkyLayerPreferences(private val context: Context) {
 
     private val placesSerializer = ListSerializer(SavedPlace.serializer())
     private val placeWeatherSerializer = MapSerializer(String.serializer(), PlaceWeather.serializer())
+
+    private val alertLastSentSerializer = MapSerializer(String.serializer(), Long.serializer())
+
+    private fun decodeAlertLastSent(raw: String?): Map<String, Long> =
+        raw?.let { runCatching { forecastJson.decodeFromString(alertLastSentSerializer, it) }.getOrNull() }.orEmpty()
+
+    /** Stored alert names; names of types that no longer exist are dropped. */
+    private fun decodeAlertTypes(raw: Set<String>?): Set<WeatherAlertType> =
+        raw.orEmpty().mapNotNullTo(LinkedHashSet()) { alertTypeOrNull(it) }
+
+    private fun alertTypeOrNull(name: String): WeatherAlertType? =
+        WeatherAlertType.entries.firstOrNull { it.name == name }
 
     private fun decodePlaces(raw: String?): List<SavedPlace> =
         raw?.let { runCatching { forecastJson.decodeFromString(placesSerializer, it) }.getOrNull() }.orEmpty()

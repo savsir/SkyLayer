@@ -230,7 +230,9 @@ data class UserSettings(
     val pressureUnit: PressureUnit = PressureUnit.HPA,
     val precipitationUnit: PrecipitationUnit = PrecipitationUnit.MM,
     val effectDuration: EffectDuration = EffectDuration.DEFAULT,
-    val replayOnHomeReturn: Boolean = false
+    val replayOnHomeReturn: Boolean = false,
+    /** Alerts the background sync may send for the current location (see [WeatherAlertEvaluator]). */
+    val enabledAlerts: Set<WeatherAlertType> = emptySet()
 )
 
 @Serializable

@@ -1,5 +1,10 @@
 package com.savsir.skylayer.ui.sheets
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,9 +41,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.EffectDuration
@@ -48,6 +56,7 @@ import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
+import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherProviderType
 
 @OptIn(
@@ -70,8 +79,13 @@ fun SettingsBottomSheet(
     onPrecipitationUnitChanged: (PrecipitationUnit) -> Unit,
     onEffectDurationChanged: (EffectDuration) -> Unit,
     onReplayOnHomeReturnChanged: (Boolean) -> Unit,
-    onBatterySaverChanged: (Boolean) -> Unit
+    onBatterySaverChanged: (Boolean) -> Unit,
+    canNotify: Boolean,
+    onAlertEnabledChanged: (WeatherAlertType, Boolean) -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var apiKeyInput by rememberSaveable(settings.openWeatherApiKey) {
         mutableStateOf(settings.openWeatherApiKey)
@@ -425,6 +439,62 @@ fun SettingsBottomSheet(
                 )
             }
 
+            HorizontalDivider()
+
+            // Weather alerts
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_alerts_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = stringResource(R.string.settings_alerts_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            WeatherAlertType.entries.forEach { type ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(type.titleRes()),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f).padding(end = 16.dp)
+                    )
+                    Switch(
+                        checked = type in settings.enabledAlerts,
+                        onCheckedChange = { checked ->
+                            onAlertEnabledChanged(type, checked)
+                            if (checked && needsNotificationPermission(context)) {
+                                onRequestNotificationPermission()
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Denied or turned off: the switches stay on, and the way to fix it is shown
+            if (settings.enabledAlerts.isNotEmpty() && !canNotify) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_alerts_blocked),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    TextButton(onClick = onOpenAppSettings) {
+                        Text(text = stringResource(R.string.settings_alerts_open_settings))
+                    }
+                }
+            }
+
             Button(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
@@ -434,6 +504,22 @@ fun SettingsBottomSheet(
         }
     }
 }
+
+/** Alert switches use the notification titles. */
+@StringRes
+private fun WeatherAlertType.titleRes(): Int = when (this) {
+    WeatherAlertType.RAIN_SOON -> R.string.alert_rain_soon_title
+    WeatherAlertType.FROST -> R.string.alert_frost_title
+    WeatherAlertType.HEAT -> R.string.alert_heat_title
+    WeatherAlertType.HIGH_UV -> R.string.alert_high_uv_title
+    WeatherAlertType.POOR_AIR -> R.string.alert_poor_air_title
+}
+
+/** POST_NOTIFICATIONS is a runtime permission only from API 33. */
+private fun needsNotificationPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
 
 @Composable
 private fun ProviderOptionRow(

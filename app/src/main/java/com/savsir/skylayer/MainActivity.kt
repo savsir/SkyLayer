@@ -81,6 +81,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** A denial leaves the alert switches on; the settings sheet then offers the app's settings page. */
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.refreshPermissionState()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -135,7 +142,9 @@ class MainActivity : AppCompatActivity() {
                     viewModel = viewModel,
                     onPickWallpaper = { launchPhotoPicker() },
                     onRequestLocationPermission = { requestLocationPermission() },
-                    onRequestBackgroundLocationPermission = { requestBackgroundLocation() }
+                    onRequestBackgroundLocationPermission = { requestBackgroundLocation() },
+                    onRequestNotificationPermission = { requestNotificationPermission() },
+                    onOpenAppSettings = { openAppSettings() }
                 )
             }
         }
@@ -203,6 +212,12 @@ class MainActivity : AppCompatActivity() {
     private fun requestBackgroundLocation() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+
+    /** Needed for alert notifications from API 33; earlier versions allow them without asking. */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun openAppSettings() {

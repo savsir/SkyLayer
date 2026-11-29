@@ -22,6 +22,7 @@ import com.savsir.skylayer.domain.model.PrecipitationUnit
 import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WindSpeedUnit
+import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
@@ -73,7 +74,9 @@ data class StudioTransientState(
     val previewTimeOfDayMinutes: Int? = null,
     val isOnline: Boolean = true,
     /** Saved places whose weather is being fetched right now. */
-    val refreshingPlaceIds: Set<String> = emptySet()
+    val refreshingPlaceIds: Set<String> = emptySet(),
+    /** Whether alert notifications would reach the user (permission, app and channel switches). */
+    val canNotify: Boolean = true
 )
 
 data class StudioUiState(
@@ -95,7 +98,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val transientState = MutableStateFlow(
         StudioTransientState(
             hasLocationPermission = container.locationTracker.hasLocationPermission(),
-            hasBackgroundLocationPermission = container.locationTracker.hasBackgroundLocationPermission()
+            hasBackgroundLocationPermission = container.locationTracker.hasBackgroundLocationPermission(),
+            canNotify = container.alertNotifier.canNotify()
         )
     )
 
@@ -154,15 +158,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Re-reads the location permissions. Called on every resume as well, because the background
-     * permission is granted on the system settings page (API 30+) or revoked there at any time.
+     * Re-reads the location permissions and whether notifications are allowed. Called on every
+     * resume as well, because the background permission is granted on the system settings page
+     * (API 30+) or revoked there at any time, and notifications can be turned off there too.
      */
     fun refreshPermissionState() {
         val tracker = container.locationTracker
         transientState.update {
             it.copy(
                 hasLocationPermission = tracker.hasLocationPermission(),
-                hasBackgroundLocationPermission = tracker.hasBackgroundLocationPermission()
+                hasBackgroundLocationPermission = tracker.hasBackgroundLocationPermission(),
+                canNotify = container.alertNotifier.canNotify()
             )
         }
     }
@@ -476,6 +482,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setReplayOnHomeReturn(enabled: Boolean) {
         viewModelScope.launch {
             container.preferences.updateSettings { it.copy(replayOnHomeReturn = enabled) }
+        }
+    }
+
+    fun setAlertEnabled(type: WeatherAlertType, enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.updateSettings {
+                it.copy(enabledAlerts = if (enabled) it.enabledAlerts + type else it.enabledAlerts - type)
+            }
         }
     }
 

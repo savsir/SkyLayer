@@ -16,6 +16,7 @@ import com.savsir.skylayer.data.weather.WeatherRepository
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.engine.ThermalMonitor
 import com.savsir.skylayer.engine.video.EffectClipStore
+import com.savsir.skylayer.notification.WeatherAlertNotifier
 import com.savsir.skylayer.segmentation.SubjectSegmenter
 import com.savsir.skylayer.widget.WeatherWidget
 import com.savsir.skylayer.worker.WeatherSyncWorker
@@ -45,6 +46,7 @@ class SkyLayerContainer(context: Application) {
     val thermalMonitor = ThermalMonitor(context)
     val connectivityObserver = ConnectivityObserver(context)
     internal val effectClipStore by lazy { EffectClipStore(context) }
+    val alertNotifier = WeatherAlertNotifier(context)
 
     private val jsonConfig = Json {
         ignoreUnknownKeys = true

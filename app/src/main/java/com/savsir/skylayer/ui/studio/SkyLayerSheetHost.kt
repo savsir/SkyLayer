@@ -47,7 +47,9 @@ fun SkyLayerSheetHost(
     viewModel: StudioViewModel,
     onPickWallpaper: () -> Unit,
     onRequestLocationPermission: () -> Unit,
-    onRequestBackgroundLocationPermission: () -> Unit
+    onRequestBackgroundLocationPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val snapshot = uiState.snapshot
@@ -117,7 +119,11 @@ fun SkyLayerSheetHost(
                 onPrecipitationUnitChanged = { viewModel.setPrecipitationUnit(it) },
                 onEffectDurationChanged = { viewModel.setEffectDuration(it) },
                 onReplayOnHomeReturnChanged = { viewModel.setReplayOnHomeReturn(it) },
-                onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) }
+                onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) },
+                canNotify = transient.canNotify,
+                onAlertEnabledChanged = { type, enabled -> viewModel.setAlertEnabled(type, enabled) },
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenAppSettings = onOpenAppSettings
             )
         }
         StudioSheet.HOW_TO_USE -> {

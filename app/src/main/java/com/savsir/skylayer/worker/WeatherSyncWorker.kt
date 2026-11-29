@@ -1,6 +1,7 @@
 package com.savsir.skylayer.worker
 
 import android.content.Context
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -12,8 +13,12 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.savsir.skylayer.AppEnvironment
 import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.SkyLayerContainer
 import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.WeatherAlertEvaluator
 import com.savsir.skylayer.widget.WeatherWidget
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -23,18 +28,25 @@ class WeatherSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        // Nobody sees the weather while SkyLayer is neither the wallpaper nor a widget: skip the
-        // network and location request. Opening the app refreshes on its own, and so does the next
-        // run once applied.
+        val container = (applicationContext as SkyLayerApp).container
+        val settings = container.preferences.snapshotFlow.first().settings
+        val notifier = container.alertNotifier
+
+        // Nobody sees the weather while SkyLayer is neither the wallpaper nor a widget and no alert
+        // could be sent: skip the network and location request. Opening the app refreshes on its
+        // own, and so does the next run once applied.
         if (!AppEnvironment.isSkyLayerWallpaperActive(applicationContext) &&
-            !WeatherWidget.isPlaced(applicationContext)
+            !WeatherWidget.isPlaced(applicationContext) &&
+            !(settings.enabledAlerts.isNotEmpty() && notifier.canNotify())
         ) {
             return Result.success()
         }
 
-        val container = (applicationContext as SkyLayerApp).container
         return container.weatherRepository.refreshWeather().fold(
-            onSuccess = { Result.success() },
+            onSuccess = {
+                sendAlerts(container)
+                Result.success()
+            },
             onFailure = { error ->
                 // Only network trouble is worth an early retry. Without a location (no permission,
                 // no city) retrying cannot help; the next periodic run tries again anyway.
@@ -43,7 +55,37 @@ class WeatherSyncWorker(
         )
     }
 
+    /**
+     * Alerts for the current location, only from this background sync (never from a refresh in the
+     * app). A failure here is logged and never fails the sync.
+     */
+    private suspend fun sendAlerts(container: SkyLayerContainer) {
+        try {
+            val notifier = container.alertNotifier
+            val snapshot = container.preferences.snapshotFlow.first()
+            val settings = snapshot.settings
+            if (settings.enabledAlerts.isEmpty() || !notifier.canNotify()) return
+            val forecast = container.preferences.forecastFlow.first() ?: return
+            val now = System.currentTimeMillis()
+            val alerts = WeatherAlertEvaluator.evaluate(
+                weather = snapshot.weather,
+                forecast = forecast,
+                enabled = settings.enabledAlerts,
+                lastSent = container.preferences.getAlertLastSent(),
+                nowMillis = now
+            )
+            if (alerts.isEmpty()) return
+            notifier.show(alerts, settings, forecast.utcOffsetSeconds)
+            container.preferences.markAlertsSent(alerts.map { it.type }, now)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(TAG, "could not check weather alerts", error)
+        }
+    }
+
     companion object {
+        private const val TAG = "WeatherSyncWorker"
         private const val WORK_NAME = "skylayer_periodic_weather_sync"
         private const val REFRESH_NOW_WORK_NAME = "skylayer_weather_refresh_now"
 

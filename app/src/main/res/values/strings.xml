@@ -242,4 +242,21 @@
     <string name="places_full">You can keep up to 10 places</string>
     <string name="places_add_title">Add a place</string>
     <string name="places_remove">Remove %1$s</string>
+
+    <!-- Weather alerts -->
+    <string name="notification_channel_alerts">Weather alerts</string>
+    <string name="alert_rain_soon_title">Rain soon</string>
+    <string name="alert_rain_soon_body">%1$d%% chance of rain around %2$s</string>
+    <string name="alert_frost_title">Frost expected</string>
+    <string name="alert_frost_body">Down to %1$s in the next 12 hours</string>
+    <string name="alert_heat_title">Hot weather</string>
+    <string name="alert_heat_body">Up to %1$s in the next 12 hours</string>
+    <string name="alert_high_uv_title">High UV</string>
+    <string name="alert_high_uv_body">UV index up to %1$d today</string>
+    <string name="alert_poor_air_title">Poor air quality</string>
+    <string name="alert_poor_air_body">European AQI %1$d</string>
+    <string name="settings_alerts_title">Alerts</string>
+    <string name="settings_alerts_desc">Checked on each background sync for the current location. No alerts between 22:00 and 07:00.</string>
+    <string name="settings_alerts_blocked">Notifications are off for SkyLayer</string>
+    <string name="settings_alerts_open_settings">Open settings</string>
 </resources>
