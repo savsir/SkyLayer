@@ -235,7 +235,7 @@
     <string name="settings_unit_precip_title">Yağış</string>
     <string name="home_offline_refresh_failed">İnternet bağlantısı yok</string>
     <string name="home_offline_banner">Çevrimdışı · %1$s alınan veriler gösteriliyor</string>
-    <string name="home_stale_banner">%1$s beri güncellenmedi</string>
+    <string name="home_stale_banner">Son güncelleme: %1$s</string>
     <string name="sheet_places_title">Konumlar</string>
     <string name="places_current_row">Mevcut konum · duvar kâğıdını belirler</string>
     <string name="places_full">En fazla 10 konum kaydedebilirsin</string>
@@ -251,7 +251,7 @@
     <string name="alert_heat_title">Sıcak hava</string>
     <string name="alert_heat_body">Önümüzdeki 12 saatte %1$s\'ye kadar çıkacak</string>
     <string name="alert_high_uv_title">Yüksek UV</string>
-    <string name="alert_high_uv_body">Bugün UV indeksi %1$d\'e kadar çıkacak</string>
+    <string name="alert_high_uv_body">Bugün UV indeksi %1$d seviyesine çıkacak</string>
     <string name="alert_poor_air_title">Kötü hava kalitesi</string>
     <string name="alert_poor_air_body">Avrupa AQI %1$d</string>
     <string name="settings_alerts_title">Uyarılar</string>
@@ -264,7 +264,7 @@
     <string name="privacy_location_title">Konum</string>
     <string name="privacy_location_body">Kaba konum Google Play hizmetlerinin Fused Location sağlayıcısından gelir. Şehir adı sistemin Geocoder\'ından gelir; cihazına göre çevrimiçi bir hizmet kullanabilir. Arka plan konumu, uygulama kapalıyken duvar kâğıdı, widget ve uyarıların güncellenmesi içindir.</string>
     <string name="privacy_device_title">Cihazında kalanlar</string>
-    <string name="privacy_device_body">Duvar kâğıdın, özne maskesi (ML Kit cihazda çalışır; modeli Google Play hizmetleri indirir), ayarların, kayıtlı konumların ve hava önbelleği. Yedekleme kapalı olduğu için bunlar yedeklenmez.</string>
+    <string name="privacy_device_body">Duvar kâğıdın, özne maskesi (ML Kit cihazda çalışır; modeli Google Play hizmetleri indirir), ayarların, kayıtlı konumların ve hava önbelleği. Bulut yedekleme kapalı olduğu için bunlar buluta yedeklenmez.</string>
     <string name="privacy_permissions_title">İzinler ve nedenleri</string>
     <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: veri alma ve çevrimdışı göstergesi\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: konum\n• POST_NOTIFICATIONS: hava uyarıları\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: Shizuku kilit ekranı özelliği\n\nShizuku isteğe bağlıdır.</string>
 </resources>

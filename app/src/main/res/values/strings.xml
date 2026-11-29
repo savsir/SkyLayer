@@ -236,7 +236,7 @@
     <string name="settings_unit_precip_title">Precipitation</string>
     <string name="home_offline_refresh_failed">No internet connection</string>
     <string name="home_offline_banner">Offline · showing data from %1$s</string>
-    <string name="home_stale_banner">Not updated since %1$s</string>
+    <string name="home_stale_banner">Last updated %1$s</string>
     <string name="sheet_places_title">Places</string>
     <string name="places_current_row">Current location · drives the wallpaper</string>
     <string name="places_full">You can keep up to 10 places</string>
@@ -265,7 +265,7 @@
     <string name="privacy_location_title">Location</string>
     <string name="privacy_location_body">Approximate location comes from the Fused Location provider of Google Play services. The city name comes from the system Geocoder, which may use an online service depending on your device. Background location is used so the wallpaper, widget and alerts can update while the app is closed.</string>
     <string name="privacy_device_title">What stays on your device</string>
-    <string name="privacy_device_body">Your wallpaper, the subject mask (ML Kit runs on the device; Google Play services downloads the model), your settings, saved places and the weather cache. Backup is turned off, so none of this is backed up.</string>
+    <string name="privacy_device_body">Your wallpaper, the subject mask (ML Kit runs on the device; Google Play services downloads the model), your settings, saved places and the weather cache. Cloud backup is turned off, so none of this is uploaded to a backup.</string>
     <string name="privacy_permissions_title">Permissions and why</string>
     <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: fetching data and the offline indicator\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: location\n• POST_NOTIFICATIONS: weather alerts\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: the Shizuku lock screen feature\n\nShizuku is optional.</string>
 </resources>

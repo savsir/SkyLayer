@@ -14,7 +14,7 @@ data class AirQuality(
 )
 
 /** The European AQI bands: 0–20, 21–40, 41–60, 61–80, 81–100, above 100. */
-enum class AqiLevel(@StringRes val labelRes: Int) {
+enum class AqiLevel(@param:StringRes val labelRes: Int) {
     GOOD(R.string.aqi_good),
     FAIR(R.string.aqi_fair),
     MODERATE(R.string.aqi_moderate),

@@ -108,9 +108,10 @@ fun WeatherHomeScreen(
             if (page in 0 until pagerState.pageCount) pagerState.animateScrollToPage(page)
         }
     }
-    LaunchedEffect(pagerState.settledPage) {
-        val place = savedPlaces.getOrNull(pagerState.settledPage - 1) ?: return@LaunchedEffect
-        viewModel.refreshPlaceIfOld(place.id)
+    val settledPlaceId = savedPlaces.getOrNull(pagerState.settledPage - 1)?.id
+    LaunchedEffect(pagerState.settledPage, settledPlaceId) {
+        val id = settledPlaceId ?: return@LaunchedEffect
+        viewModel.refreshPlaceIfOld(id)
     }
 
     // The top bar shows the page in view

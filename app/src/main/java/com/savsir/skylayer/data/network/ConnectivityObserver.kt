@@ -26,7 +26,7 @@ class ConnectivityObserver(context: Context) {
             }
 
             override fun onLost(network: Network) {
-                trySend(isOnlineNow())
+                trySend(false)
             }
         }
         trySend(isOnlineNow())

@@ -7,12 +7,15 @@ import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.PlaceWeather
 import com.savsir.skylayer.domain.model.SavedPlace
+import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherLevels
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+
+private const val PLACE_HOURS_KEPT = 48
 
 class WeatherRepository(
     private val preferences: SkyLayerPreferences,
@@ -132,9 +135,18 @@ class WeatherRepository(
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
 
+        // Only the next PLACE_HOURS_KEPT hours are stored, to keep the one Preferences string small
+        val now = System.currentTimeMillis()
+        val trimmed = forecast?.copy(
+            hourly = forecast.hourly.filter {
+                it.timeMillis + WeatherForecast.HOUR_MS > now &&
+                    it.timeMillis < now + PLACE_HOURS_KEPT * WeatherForecast.HOUR_MS
+            },
+            airQuality = air
+        )
         val value = PlaceWeather(
             weather = state.copy(dustMicrograms = air?.dust),
-            forecast = forecast?.copy(airQuality = air)
+            forecast = trimmed
         )
         preferences.savePlaceWeather(place.id, value)
         return Result.success(value)
