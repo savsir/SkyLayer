@@ -12,7 +12,9 @@ data class WeatherForecast(
     /** Offset of the forecast place from UTC, so hours and "today" follow the place, not the phone. */
     val utcOffsetSeconds: Int = 0,
     val hourly: List<HourlyForecast> = emptyList(),
-    val daily: List<DailyForecast> = emptyList()
+    val daily: List<DailyForecast> = emptyList(),
+    /** Air quality at the forecast place; null when not fetched or in forecasts saved before it existed. */
+    val airQuality: AirQuality? = null
 ) {
     /** The day [nowMillis] falls in at the forecast place, or null when the forecast has no such day. */
     fun dayAt(nowMillis: Long): DailyForecast? =

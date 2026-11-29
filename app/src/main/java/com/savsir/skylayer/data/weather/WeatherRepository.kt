@@ -2,6 +2,7 @@ package com.savsir.skylayer.data.weather
 
 import com.savsir.skylayer.data.local.SkyLayerPreferences
 import com.savsir.skylayer.data.location.LocationTracker
+import com.savsir.skylayer.domain.model.AirQuality
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.WeatherLevels
@@ -78,9 +79,9 @@ class WeatherRepository(
         // runCatching also catches cancellation; it must not turn into a "weather error"
         (fetched.exceptionOrNull() as? CancellationException)?.let { throw it }
 
-        // Optional: a failed dust request only means no dust haze, never a failed sync
-        val dust = if (fetched.isSuccess) {
-            runCatching { openMeteoProvider.fetchDust(lat, lon) }
+        // Optional: a failed air quality request only means no dust haze and no AQI card, never a failed sync
+        val air: AirQuality? = if (fetched.isSuccess) {
+            runCatching { openMeteoProvider.fetchAirQuality(lat, lon) }
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
         } else {
@@ -95,12 +96,12 @@ class WeatherRepository(
         } else {
             null
         }
-        forecast?.let { preferences.saveForecast(it) }
+        forecast?.copy(airQuality = air)?.let { preferences.saveForecast(it) }
 
         return fetched.map { fetchedState ->
             // Keep the last sync's levels while values stay near them, so effect clips are reused
             val state = WeatherLevels.settle(
-                fresh = fetchedState.copy(dustMicrograms = dust),
+                fresh = fetchedState.copy(dustMicrograms = air?.dust),
                 previous = snapshot.weather
             )
             preferences.saveWeatherState(state)

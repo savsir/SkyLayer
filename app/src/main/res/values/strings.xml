@@ -193,6 +193,13 @@
     <string name="home_sunset">Sunset</string>
     <string name="home_dust">Dust</string>
     <string name="home_dust_value">%1$d µg/m³</string>
+    <string name="home_air_quality_title">Air quality</string>
+    <string name="aqi_good">Good</string>
+    <string name="aqi_fair">Fair</string>
+    <string name="aqi_moderate">Moderate</string>
+    <string name="aqi_poor">Poor</string>
+    <string name="aqi_very_poor">Very poor</string>
+    <string name="aqi_extremely_poor">Extremely poor</string>
     <string name="home_wallpaper_title">Live wallpaper</string>
     <string name="home_wallpaper_subtitle">The weather outside, drawn live over your own photo on the home and lock screen.</string>
     <string name="home_wallpaper_open">Open studio</string>

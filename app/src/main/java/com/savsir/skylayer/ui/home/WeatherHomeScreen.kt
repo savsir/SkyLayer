@@ -324,10 +324,12 @@ fun WeatherHomeScreen(
                             pressureHpa = currentHour?.pressureHpa,
                             cloudCover = weather.cloudCoverPercent,
                             sunrise = weather.sunriseEpochMillis?.let { formats.time(it) },
-                            sunset = weather.sunsetEpochMillis?.let { formats.time(it) },
-                            dust = weather.dustMicrograms
+                            sunset = weather.sunsetEpochMillis?.let { formats.time(it) }
                         )
                     )
+                    forecast?.airQuality?.takeIf { it.europeanAqi != null }?.let { air ->
+                        AirQualityCard(air = air)
+                    }
                 }
 
                 SectionTitle(stringResource(R.string.home_wallpaper_title))

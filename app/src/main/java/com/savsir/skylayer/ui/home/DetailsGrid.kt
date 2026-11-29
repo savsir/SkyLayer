@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Umbrella
@@ -66,8 +65,7 @@ internal fun buildDetailTiles(
     pressureHpa: Double?,
     cloudCover: Int,
     sunrise: String?,
-    sunset: String?,
-    dust: Double?
+    sunset: String?
 ): List<DetailTile> {
     val context = LocalContext.current
     val directions = stringArrayResource(R.array.home_wind_directions)
@@ -135,15 +133,6 @@ internal fun buildDetailTiles(
         }
         if (sunset != null) {
             add(DetailTile(Icons.Rounded.WbTwilight, stringResource(R.string.home_sunset), sunset))
-        }
-        if (dust != null) {
-            add(
-                DetailTile(
-                    icon = Icons.Rounded.Grain,
-                    label = stringResource(R.string.home_dust),
-                    value = stringResource(R.string.home_dust_value, dust.roundToInt())
-                )
-            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.savsir.skylayer.data.weather
 
+import com.savsir.skylayer.domain.model.AirQuality
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.DailyForecast
 import com.savsir.skylayer.domain.model.HourlyForecast
@@ -14,6 +15,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlin.math.roundToInt
 
 class OpenMeteoProvider(
     private val httpClient: HttpClient
@@ -75,16 +77,22 @@ class OpenMeteoProvider(
     }
 
     /**
-     * Desert dust near the ground (µg/m³) from the Open-Meteo air quality API (CAMS), or null
-     * where it is not reported. Works for either weather provider; it only tints the sky.
+     * Air quality now (European AQI, PM2.5, PM10 and desert dust, µg/m³) from the Open-Meteo air quality
+     * API (CAMS). Values that are not reported, or not sane, are null. Works for either weather provider.
      */
-    suspend fun fetchDust(latitude: Double, longitude: Double): Double? {
+    suspend fun fetchAirQuality(latitude: Double, longitude: Double): AirQuality {
         val response: AirQualityResponse = httpClient.get("https://air-quality-api.open-meteo.com/v1/air-quality") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
-            parameter("current", "dust")
+            parameter("current", "european_aqi,pm2_5,pm10,dust")
         }.body()
-        return response.current?.dust?.takeIf { it.isFinite() && it >= 0.0 }
+        val current = response.current
+        return AirQuality(
+            europeanAqi = current?.europeanAqi?.takeIf { it.isFinite() && it >= 0.0 }?.roundToInt(),
+            pm25 = current?.pm25?.takeIf { it.isFinite() && it >= 0.0 },
+            pm10 = current?.pm10?.takeIf { it.isFinite() && it >= 0.0 },
+            dust = current?.dust?.takeIf { it.isFinite() && it >= 0.0 }
+        )
     }
 
     /**
@@ -248,6 +256,9 @@ class OpenMeteoProvider(
 
     @Serializable
     internal data class AirQualityCurrent(
+        @SerialName("european_aqi") val europeanAqi: Double? = null,
+        @SerialName("pm2_5") val pm25: Double? = null,
+        val pm10: Double? = null,
         val dust: Double? = null
     )
 
