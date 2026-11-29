@@ -60,9 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
 import com.savsir.skylayer.data.local.WallpaperStorage
+import com.savsir.skylayer.domain.model.DataFreshness
+import com.savsir.skylayer.domain.model.Freshness
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.WeatherProviderType
-import com.savsir.skylayer.ui.studio.STALE_AFTER_MISSED_SYNCS
 import com.savsir.skylayer.ui.studio.StudioSheet
 import com.savsir.skylayer.ui.studio.StudioUiState
 import com.savsir.skylayer.ui.studio.StudioViewModel
@@ -108,9 +109,12 @@ fun WeatherHomeScreen(
     }
 
     val hasWeather = weather.updatedAtMillis > 0L
-    val isStale = hasWeather &&
-        nowMillis - weather.updatedAtMillis >
-        snapshot.settings.syncInterval.minutes * STALE_AFTER_MISSED_SYNCS * 60_000L
+    val freshness = Freshness.of(
+        updatedAtMillis = weather.updatedAtMillis,
+        nowMillis = nowMillis,
+        syncInterval = snapshot.settings.syncInterval,
+        isOnline = transient.isOnline
+    )
     val effect = weather.resolveEffectType(nowMillis)
     val zone: ZoneId = forecast?.let { ZoneOffset.ofTotalSeconds(it.utcOffsetSeconds) } ?: ZoneId.systemDefault()
     val formats = rememberFormats(zone)
@@ -239,6 +243,15 @@ fun WeatherHomeScreen(
                     PermissionCard(onRequestLocationPermission = onRequestLocationPermission)
                 }
 
+                // Only composed when it draws, so the column spacing does not leave a gap
+                if (freshness == DataFreshness.STALE || freshness == DataFreshness.OFFLINE) {
+                    FreshnessBanner(
+                        freshness = freshness,
+                        updatedAtMillis = weather.updatedAtMillis,
+                        nowMillis = nowMillis
+                    )
+                }
+
                 if (hasWeather) {
                     HeroCard(
                         effect = effect,
@@ -253,7 +266,7 @@ fun WeatherHomeScreen(
                         feelsLike = currentHour?.apparentTemperatureCelsius?.let {
                             stringResource(R.string.home_feels_like, UnitFormat.temperature(it, unit))
                         },
-                        isStale = isStale
+                        isStale = freshness != DataFreshness.FRESH
                     )
                 } else {
                     NoWeatherCard(

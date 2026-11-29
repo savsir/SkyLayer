@@ -227,4 +227,7 @@
     <string name="settings_unit_wind_title">Wind</string>
     <string name="settings_unit_pressure_title">Pressure</string>
     <string name="settings_unit_precip_title">Precipitation</string>
+    <string name="home_offline_refresh_failed">No internet connection</string>
+    <string name="home_offline_banner">Offline · showing data from %1$s</string>
+    <string name="home_stale_banner">Not updated since %1$s</string>
 </resources>

@@ -9,6 +9,7 @@ import androidx.glance.appwidget.updateAll
 import com.savsir.skylayer.data.local.SkyLayerPreferences
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.data.location.LocationTracker
+import com.savsir.skylayer.data.network.ConnectivityObserver
 import com.savsir.skylayer.data.weather.OpenMeteoProvider
 import com.savsir.skylayer.data.weather.OpenWeatherProvider
 import com.savsir.skylayer.data.weather.WeatherRepository
@@ -42,6 +43,7 @@ class SkyLayerContainer(context: Application) {
     val subjectSegmenter = SubjectSegmenter()
     val locationTracker = LocationTracker(context)
     val thermalMonitor = ThermalMonitor(context)
+    val connectivityObserver = ConnectivityObserver(context)
     internal val effectClipStore by lazy { EffectClipStore(context) }
 
     private val jsonConfig = Json {

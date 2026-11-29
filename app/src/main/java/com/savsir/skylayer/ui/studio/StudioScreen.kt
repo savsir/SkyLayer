@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.EffectSourceMode
+import com.savsir.skylayer.domain.model.Freshness
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.ui.components.WeatherPreviewSurface
@@ -405,9 +406,6 @@ fun StudioScreen(
     }
 }
 
-/** Weather older than this many sync intervals is marked as outdated in the pill. */
-internal const val STALE_AFTER_MISSED_SYNCS = 3
-
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WeatherStatusPill(
@@ -425,7 +423,7 @@ private fun WeatherStatusPill(
     // Several missed syncs in a row (offline, no location): say the data is old
     val isStale = hasWeatherData &&
         System.currentTimeMillis() - weather.updatedAtMillis >
-        snapshot.settings.syncInterval.minutes * STALE_AFTER_MISSED_SYNCS * 60_000L
+        snapshot.settings.syncInterval.minutes * Freshness.STALE_AFTER_MISSED_SYNCS * 60_000L
     val tempText = when {
         !hasWeatherData -> stringResource(R.string.studio_temperature_unknown)
         snapshot.settings.temperatureUnit == TemperatureUnit.CELSIUS ->

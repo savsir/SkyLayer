@@ -226,4 +226,7 @@
     <string name="settings_unit_wind_title">Rüzgâr</string>
     <string name="settings_unit_pressure_title">Basınç</string>
     <string name="settings_unit_precip_title">Yağış</string>
+    <string name="home_offline_refresh_failed">İnternet bağlantısı yok</string>
+    <string name="home_offline_banner">Çevrimdışı · %1$s alınan veriler gösteriliyor</string>
+    <string name="home_stale_banner">%1$s beri güncellenmedi</string>
 </resources>

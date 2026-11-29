@@ -63,7 +63,8 @@ data class StudioTransientState(
      * Time of day (minutes since midnight) the Studio preview is drawn at, from the day-flow
      * slider; null follows the clock. Only the preview: never stored, never on the wallpaper.
      */
-    val previewTimeOfDayMinutes: Int? = null
+    val previewTimeOfDayMinutes: Int? = null,
+    val isOnline: Boolean = true
 )
 
 data class StudioUiState(
@@ -101,6 +102,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
+        viewModelScope.launch {
+            container.connectivityObserver.isOnline.collect { online ->
+                transientState.update { it.copy(isOnline = online) }
+            }
+        }
         viewModelScope.launch {
             val settings = container.preferences.snapshotFlow.first().settings
             val canUseGps = settings.locationMode == LocationMode.GPS &&
@@ -211,7 +217,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     transientState.update {
                         it.copy(
                             isRefreshingWeather = false,
-                            transientMessageRes = R.string.studio_weather_error
+                            transientMessageRes = if (container.connectivityObserver.isOnlineNow()) {
+                                R.string.studio_weather_error
+                            } else {
+                                R.string.home_offline_refresh_failed
+                            }
                         )
                     }
                 }
