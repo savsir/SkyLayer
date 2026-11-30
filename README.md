@@ -11,13 +11,15 @@ An Android weather app built with Jetpack Compose and Material 3 Expressive. Its
   - **Open-Meteo** (default, free, no API key required) for current weather and city search.
   - **OpenWeatherMap** (optional) using your own personal API key configured inside the app's Settings sheet.
 - **Location Modes:** Coarse device location (`ACCESS_COARSE_LOCATION`) or manual city search.
-- **Saved Places:** Save several cities (found through Open-Meteo city search) next to your current location and switch between them from the home screen.
+- **Saved Places:** Save several cities (found through Open-Meteo city search, or the add button in the top bar) next to your current location and swipe between them; the indicator under the update time marks the current location with an arrow.
 - **Weather Alerts:** Notifications for rain, frost, heat, high UV and poor air, checked on each background sync for the current location (needs the notification permission on Android 13+; quiet between 22:00 and 07:00).
+- **Daily Summary:** An optional morning notification (time chosen in Settings) with today's high and low, the day's weather and when rain is likely, for the current location.
 - **Air Quality Card:** Air quality (European AQI, PM2.5, PM10 and dust) on the home screen, from Open-Meteo's air quality API.
 - **Units:** Temperature, wind speed, pressure and precipitation units in Settings.
 - **Offline Indicator:** A banner on the home screen when you are offline or the weather data is out of date.
 - **Home Screen Widget:** Material 3 Expressive weather widget, 2x1 up to 4x2. It changes shape with its size (pill, square card, wide card with hourly chips) and shows today's chance of rain, high/low, the next hours and, at 4x2, the next three days (forecast from Open-Meteo).
 - **Background Sync & Battery Saver:** Periodic updates via WorkManager and adaptive battery saver support.
+- **Themed Icon:** A monochrome launcher icon for Android 13+ themed icons.
 - **Localization:** English (`en`) and Turkish (`tr`).
 
 ## Tech Stack

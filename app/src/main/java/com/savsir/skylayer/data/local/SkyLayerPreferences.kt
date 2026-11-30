@@ -145,6 +145,8 @@ class SkyLayerPreferences(private val context: Context) {
         val EFFECT_DURATION_SECONDS = intPreferencesKey("effect_duration_seconds")
         val REPLAY_ON_HOME_RETURN = booleanPreferencesKey("replay_on_home_return")
         val ENABLED_ALERTS = stringSetPreferencesKey("enabled_alerts")
+        /** Minutes since midnight of the daily summary; missing when it is off. */
+        val DAILY_SUMMARY_MINUTES = intPreferencesKey("daily_summary_minutes")
         /** When each [WeatherAlertType] was last sent, as a JSON map of type name to epoch millis. */
         val ALERT_LAST_SENT_JSON = stringPreferencesKey("alert_last_sent_json")
         val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
@@ -213,7 +215,8 @@ class SkyLayerPreferences(private val context: Context) {
                 precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
                 effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
                 replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
-                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS])
+                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS]),
+                dailySummaryMinutes = prefs[Keys.DAILY_SUMMARY_MINUTES]?.takeIf { it in 0 until 24 * 60 }
             )
         )
     }
@@ -378,7 +381,8 @@ class SkyLayerPreferences(private val context: Context) {
                 precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
                 effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
                 replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
-                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS])
+                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS]),
+                dailySummaryMinutes = prefs[Keys.DAILY_SUMMARY_MINUTES]?.takeIf { it in 0 until 24 * 60 }
             )
             val updated = transform(current)
             prefs[Keys.LANGUAGE] = updated.language.name
@@ -404,6 +408,12 @@ class SkyLayerPreferences(private val context: Context) {
             prefs[Keys.EFFECT_DURATION_SECONDS] = updated.effectDuration.seconds
             prefs[Keys.REPLAY_ON_HOME_RETURN] = updated.replayOnHomeReturn
             prefs[Keys.ENABLED_ALERTS] = updated.enabledAlerts.mapTo(HashSet()) { it.name }
+            val summaryMinutes = updated.dailySummaryMinutes
+            if (summaryMinutes != null) {
+                prefs[Keys.DAILY_SUMMARY_MINUTES] = summaryMinutes
+            } else {
+                prefs.remove(Keys.DAILY_SUMMARY_MINUTES)
+            }
         }
     }
 

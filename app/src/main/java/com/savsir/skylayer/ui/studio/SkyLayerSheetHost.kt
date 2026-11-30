@@ -116,8 +116,9 @@ fun SkyLayerSheetHost(
                 onDismiss = { viewModel.closeSheet() }
             )
         }
-        StudioSheet.PLACES -> {
+        StudioSheet.PLACES, StudioSheet.ADD_PLACE -> {
             PlacesBottomSheet(
+                focusSearch = transient.activeSheet == StudioSheet.ADD_PLACE,
                 currentLocationName = snapshot.weather.locationName.takeIf { it.isNotBlank() }
                     ?: snapshot.settings.manualCityName.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.studio_weather_unknown_location),
@@ -161,6 +162,8 @@ fun SkyLayerSheetHost(
             onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) },
             canNotify = transient.canNotify,
             onAlertEnabledChanged = { type, enabled -> viewModel.setAlertEnabled(type, enabled) },
+            canNotifySummary = transient.canNotifySummary,
+            onDailySummaryChanged = { viewModel.setDailySummaryMinutes(it) },
             onRequestNotificationPermission = onRequestNotificationPermission,
             onOpenAppSettings = onOpenAppSettings
         )

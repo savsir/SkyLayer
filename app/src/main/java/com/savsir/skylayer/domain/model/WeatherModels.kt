@@ -194,8 +194,34 @@ data class CitySearchResult(
     val country: String,
     val admin1: String? = null,
     val latitude: Double,
-    val longitude: Double
-)
+    val longitude: Double,
+    /** ISO 3166-1 alpha-2, used to show the country's short name instead of its official one. */
+    val countryCode: String? = null
+) {
+    /**
+     * The country's short name in [locale] ("Türkiye", not the geocoder's "Türkiye Cumhuriyeti"),
+     * falling back to what the geocoder gave when the code is missing or unknown.
+     */
+    fun shortCountry(locale: Locale = Locale.getDefault()): String {
+        val code = countryCode?.trim()?.takeIf { it.length == 2 }
+        val fromCode = code?.let { Locale("", it.uppercase(Locale.ROOT)).getDisplayCountry(locale) }
+            ?.takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) }
+        return fromCode ?: country.trim()
+    }
+
+    /** Province/state, unless it only repeats the city's own name (İstanbul, İstanbul). */
+    fun region(): String? =
+        admin1?.trim()?.takeIf { it.isNotBlank() && !it.equals(name.trim(), ignoreCase = true) }
+
+    /**
+     * The name shown once the city is picked: "Altınova, Yalova" — city and province, like a
+     * located place reads. The country stands in only when there is no province to tell it apart.
+     */
+    fun displayName(locale: Locale = Locale.getDefault()): String {
+        val second = region() ?: shortCountry(locale).takeIf { it.isNotBlank() }
+        return listOfNotNull(name.trim(), second).joinToString(", ")
+    }
+}
 
 @Serializable
 data class WallpaperConfig(
@@ -232,7 +258,9 @@ data class UserSettings(
     val effectDuration: EffectDuration = EffectDuration.DEFAULT,
     val replayOnHomeReturn: Boolean = false,
     /** Alerts the background sync may send for the current location (see [WeatherAlertEvaluator]). */
-    val enabledAlerts: Set<WeatherAlertType> = emptySet()
+    val enabledAlerts: Set<WeatherAlertType> = emptySet(),
+    /** Time of day (minutes since midnight) of the morning summary; null when it is off. */
+    val dailySummaryMinutes: Int? = null
 )
 
 @Serializable

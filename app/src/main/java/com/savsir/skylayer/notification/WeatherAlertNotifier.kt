@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.savsir.skylayer.MainActivity
 import com.savsir.skylayer.R
+import com.savsir.skylayer.domain.model.DailySummary
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WeatherAlert
 import com.savsir.skylayer.domain.model.WeatherAlertType
@@ -24,18 +25,100 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Posts the weather alerts of a background sync, one notification per [WeatherAlertType]. */
+/**
+ * Posts the weather alerts of a background sync, one notification per [WeatherAlertType], and the
+ * morning [DailySummary] on its own channel.
+ */
 class WeatherAlertNotifier(context: Context) {
 
     private val context = context.applicationContext
     private val manager = NotificationManagerCompat.from(this.context)
 
     /** Whether a notification would reach the user: app notifications and the alerts channel are on. */
-    fun canNotify(): Boolean {
+    fun canNotify(): Boolean = canNotifyOn(CHANNEL_ID)
+
+    /** Whether the daily summary would reach the user: app notifications and its channel are on. */
+    fun canNotifySummary(): Boolean = canNotifyOn(SUMMARY_CHANNEL_ID)
+
+    private fun canNotifyOn(channelId: String): Boolean {
         if (!manager.areNotificationsEnabled()) return false
-        // Not created yet (no alert sent so far) counts as on
-        val channel = manager.getNotificationChannelCompat(CHANNEL_ID) ?: return true
+        // Not created yet (nothing sent on it so far) counts as on
+        val channel = manager.getNotificationChannelCompat(channelId) ?: return true
         return channel.importance != NotificationManagerCompat.IMPORTANCE_NONE
+    }
+
+    private fun hasPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    /**
+     * The morning summary of the day ahead at [placeName]; one notification, replaced each day.
+     * @param utcOffsetSeconds offset of the forecast place, so the hour in the text is local there.
+     */
+    fun showDailySummary(
+        summary: DailySummary,
+        placeName: String,
+        settings: UserSettings,
+        utcOffsetSeconds: Int
+    ) {
+        if (!canNotifySummary() || !hasPermission()) return
+        val localized = localizedContext(settings)
+        val channel = NotificationChannelCompat.Builder(SUMMARY_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+            .setName(localized.getString(R.string.notification_channel_daily_summary))
+            .build()
+        manager.createNotificationChannel(channel)
+
+        val high = UnitFormat.temperature(summary.maxCelsius, settings.temperatureUnit)
+        val low = UnitFormat.temperature(summary.minCelsius, settings.temperatureUnit)
+        val title = if (placeName.isNotBlank()) {
+            localized.getString(R.string.daily_summary_title_place, placeName, high, low)
+        } else {
+            localized.getString(R.string.daily_summary_title, high, low)
+        }
+        val hourFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.ofTotalSeconds(utcOffsetSeconds))
+        val parts = buildList {
+            summary.effectType?.let { add(localized.getString(it.labelRes)) }
+            val rainFrom = summary.rainFromMillis
+            val chance = summary.precipitationProbabilityMax
+            when {
+                rainFrom != null -> add(
+                    localized.getString(
+                        R.string.daily_summary_rain_from,
+                        hourFormat.format(Instant.ofEpochMilli(rainFrom))
+                    )
+                )
+                chance != null && chance > 0 -> add(localized.getString(R.string.daily_summary_rain_chance, chance))
+                else -> add(localized.getString(R.string.daily_summary_dry))
+            }
+        }
+        val body = parts.joinToString(separator = ". ", postfix = ".")
+
+        val notification = NotificationCompat.Builder(context, SUMMARY_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_weather)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .build()
+        try {
+            manager.notify(SUMMARY_NOTIFICATION_ID, notification)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "could not post the daily summary", error)
+        }
     }
 
     /**
@@ -43,28 +126,14 @@ class WeatherAlertNotifier(context: Context) {
      * null uses the phone's time zone.
      */
     fun show(alerts: List<WeatherAlert>, settings: UserSettings, utcOffsetSeconds: Int? = null) {
-        if (alerts.isEmpty() || !canNotify()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        if (alerts.isEmpty() || !canNotify() || !hasPermission()) return
 
         val localized = localizedContext(settings)
         ensureChannel(localized)
 
         val zone: ZoneId = utcOffsetSeconds?.let { ZoneOffset.ofTotalSeconds(it) } ?: ZoneId.systemDefault()
         val hourFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(zone)
-        val contentIntent = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val contentIntent = openAppIntent()
 
         alerts.forEach { alert ->
             val (title, body) = text(localized, alert, settings, hourFormat)
@@ -137,6 +206,8 @@ class WeatherAlertNotifier(context: Context) {
 
     companion object {
         const val CHANNEL_ID = "weather_alerts"
+        const val SUMMARY_CHANNEL_ID = "daily_summary"
+        private const val SUMMARY_NOTIFICATION_ID = 2000
         private const val NOTIFICATION_ID_BASE = 1000
         private const val TAG = "WeatherAlertNotifier"
     }

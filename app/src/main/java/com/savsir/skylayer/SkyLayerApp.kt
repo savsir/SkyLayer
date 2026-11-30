@@ -19,6 +19,7 @@ import com.savsir.skylayer.engine.video.EffectClipStore
 import com.savsir.skylayer.notification.WeatherAlertNotifier
 import com.savsir.skylayer.segmentation.SubjectSegmenter
 import com.savsir.skylayer.widget.WeatherWidget
+import com.savsir.skylayer.worker.DailySummaryWorker
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
@@ -98,6 +99,7 @@ class SkyLayerApp : Application() {
             val snapshot = container.preferences.snapshotFlow.first()
             applyAppLanguage(snapshot.settings.language)
             WeatherSyncWorker.schedule(this@SkyLayerApp, snapshot.settings.syncInterval)
+            DailySummaryWorker.schedule(this@SkyLayerApp, snapshot.settings.dailySummaryMinutes, replace = false)
         }
         keepWidgetsCurrent()
     }

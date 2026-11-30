@@ -119,7 +119,7 @@
     <string name="settings_section_weather_desc">Provider and background updates</string>
     <string name="settings_section_units_desc">Temperature, wind, pressure, precipitation</string>
     <string name="settings_section_wallpaper_desc">Effect duration, replay and battery</string>
-    <string name="settings_section_alerts_desc">Rain, frost, heat, UV and air quality</string>
+    <string name="settings_section_alerts_desc">Rain, frost, heat, UV, air quality and daily summary</string>
     <string name="settings_language_title">Language</string>
     <string name="settings_language_system">System</string>
     <string name="settings_language_en">English</string>
@@ -180,6 +180,7 @@
 
     <!-- Weather screen (home) -->
     <string name="home_back">Back</string>
+    <string name="home_open_places">Open places</string>
     <string name="home_more_options">More options</string>
     <string name="home_hourly_title">Hourly forecast</string>
     <plurals name="home_daily_title">
@@ -265,6 +266,16 @@
     <string name="alert_high_uv_body">UV index up to %1$d today</string>
     <string name="alert_poor_air_title">Poor air quality</string>
     <string name="alert_poor_air_body">European AQI %1$d</string>
+    <string name="notification_channel_daily_summary">Daily summary</string>
+    <string name="daily_summary_title">Today: %1$s / %2$s</string>
+    <string name="daily_summary_title_place">Today in %1$s: %2$s / %3$s</string>
+    <string name="daily_summary_rain_from">Rain likely from %1$s</string>
+    <string name="daily_summary_rain_chance">%1$d%% chance of rain</string>
+    <string name="daily_summary_dry">No rain expected</string>
+    <string name="settings_daily_summary_section">Daily summary</string>
+    <string name="settings_daily_summary_title">Morning summary</string>
+    <string name="settings_daily_summary_time">Time</string>
+    <string name="settings_daily_summary_desc">A notification with today\'s high and low and the chance of rain for the current location, at the time you choose.</string>
     <string name="settings_alerts_title">Alerts</string>
     <string name="settings_alerts_desc">Checked on each background sync for the current location. No alerts between 22:00 and 07:00.</string>
     <string name="settings_alerts_blocked">Notifications are off for SkyLayer</string>

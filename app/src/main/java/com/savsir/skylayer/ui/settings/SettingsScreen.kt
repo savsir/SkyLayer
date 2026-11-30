@@ -50,11 +50,14 @@ import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonGroupScope
@@ -76,6 +79,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -106,6 +111,7 @@ import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
+import com.savsir.skylayer.domain.model.DailySummary
 import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WindSpeedUnit
@@ -150,6 +156,8 @@ fun SettingsScreen(
     onBatterySaverChanged: (Boolean) -> Unit,
     canNotify: Boolean,
     onAlertEnabledChanged: (WeatherAlertType, Boolean) -> Unit,
+    canNotifySummary: Boolean,
+    onDailySummaryChanged: (Int?) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onOpenAppSettings: () -> Unit
 ) {
@@ -331,6 +339,53 @@ fun SettingsScreen(
                         description = stringResource(R.string.settings_alerts_desc),
                         items = alertItems
                     )
+
+                    val summaryMinutes = settings.dailySummaryMinutes
+                    var pickingTime by rememberSaveable { mutableStateOf(false) }
+                    val summaryItems = buildList<@Composable () -> Unit> {
+                        if (summaryMinutes != null && !canNotifySummary) {
+                            add { NotificationsBlockedItem(onOpenAppSettings) }
+                        }
+                        add {
+                            SwitchItem(
+                                icon = Icons.Rounded.WbTwilight,
+                                title = stringResource(R.string.settings_daily_summary_title),
+                                summary = null,
+                                checked = summaryMinutes != null,
+                                onCheckedChange = { checked ->
+                                    onDailySummaryChanged(if (checked) DailySummary.DEFAULT_MINUTES else null)
+                                    if (checked && needsNotificationPermission(context)) {
+                                        onRequestNotificationPermission()
+                                    }
+                                }
+                            )
+                        }
+                        if (summaryMinutes != null) {
+                            add {
+                                NavigationItem(
+                                    icon = Icons.Rounded.Schedule,
+                                    title = stringResource(R.string.settings_daily_summary_time),
+                                    summary = formatMinutesOfDay(summaryMinutes),
+                                    onClick = { pickingTime = true }
+                                )
+                            }
+                        }
+                    }
+                    SettingsGroup(
+                        title = stringResource(R.string.settings_daily_summary_section),
+                        description = stringResource(R.string.settings_daily_summary_desc),
+                        items = summaryItems
+                    )
+                    if (pickingTime && summaryMinutes != null) {
+                        SummaryTimeDialog(
+                            initialMinutes = summaryMinutes,
+                            onDismiss = { pickingTime = false },
+                            onConfirm = { minutes ->
+                                pickingTime = false
+                                onDailySummaryChanged(minutes)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -736,6 +791,38 @@ private fun NotificationsBlockedItem(onOpenAppSettings: () -> Unit) {
 }
 
 /* ---------- Helpers ---------- */
+
+/** "07:30": the summary time, in 24-hour form like the alert texts. */
+private fun formatMinutesOfDay(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SummaryTimeDialog(
+    initialMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    val state = rememberTimePickerState(
+        initialHour = initialMinutes / 60,
+        initialMinute = initialMinutes % 60,
+        is24Hour = true
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.settings_daily_summary_time)) },
+        text = { TimePicker(state = state) },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) {
+                Text(text = stringResource(android.R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(android.R.string.cancel))
+            }
+        }
+    )
+}
 
 /** Alert switches use the notification titles. */
 @StringRes

@@ -27,6 +27,7 @@ import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
+import com.savsir.skylayer.worker.DailySummaryWorker
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,7 +52,10 @@ enum class StudioSheet {
     LOCATION,
     SETTINGS,
     HOW_TO_USE,
-    PLACES
+    PLACES,
+
+    /** The places sheet opened from the add button, its city search focused. */
+    ADD_PLACE
 }
 
 data class StudioTransientState(
@@ -76,7 +80,9 @@ data class StudioTransientState(
     /** Saved places whose weather is being fetched right now. */
     val refreshingPlaceIds: Set<String> = emptySet(),
     /** Whether alert notifications would reach the user (permission, app and channel switches). */
-    val canNotify: Boolean = true
+    val canNotify: Boolean = true,
+    /** Whether the daily summary would reach the user (permission, app and channel switches). */
+    val canNotifySummary: Boolean = true
 )
 
 data class StudioUiState(
@@ -99,7 +105,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         StudioTransientState(
             hasLocationPermission = container.locationTracker.hasLocationPermission(),
             hasBackgroundLocationPermission = container.locationTracker.hasBackgroundLocationPermission(),
-            canNotify = container.alertNotifier.canNotify()
+            canNotify = container.alertNotifier.canNotify(),
+            canNotifySummary = container.alertNotifier.canNotifySummary()
         )
     )
 
@@ -168,7 +175,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 hasLocationPermission = tracker.hasLocationPermission(),
                 hasBackgroundLocationPermission = tracker.hasBackgroundLocationPermission(),
-                canNotify = container.alertNotifier.canNotify()
+                canNotify = container.alertNotifier.canNotify(),
+                canNotifySummary = container.alertNotifier.canNotifySummary()
             )
         }
     }
@@ -312,7 +320,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openSheet(sheet: StudioSheet) {
-        val startsSearch = sheet == StudioSheet.LOCATION || sheet == StudioSheet.PLACES
+        val startsSearch = sheet == StudioSheet.LOCATION || sheet == StudioSheet.PLACES ||
+            sheet == StudioSheet.ADD_PLACE
         // Both sheets share the city search; each opens with an empty one, not the other's results
         if (startsSearch) citySearchJob?.cancel()
         transientState.update {
@@ -490,6 +499,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             container.preferences.updateSettings {
                 it.copy(enabledAlerts = if (enabled) it.enabledAlerts + type else it.enabledAlerts - type)
             }
+        }
+    }
+
+    /** Turns the morning summary on at [minutesOfDay] (minutes since midnight), or off with null. */
+    fun setDailySummaryMinutes(minutesOfDay: Int?) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(dailySummaryMinutes = minutesOfDay) }
+            DailySummaryWorker.schedule(app, minutesOfDay, replace = true)
         }
     }
 

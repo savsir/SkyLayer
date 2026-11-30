@@ -118,7 +118,7 @@
     <string name="settings_section_weather_desc">Sağlayıcı ve arka plan güncellemeleri</string>
     <string name="settings_section_units_desc">Sıcaklık, rüzgâr, basınç, yağış</string>
     <string name="settings_section_wallpaper_desc">Efekt süresi, yeniden oynatma ve pil</string>
-    <string name="settings_section_alerts_desc">Yağmur, don, sıcak, UV ve hava kalitesi</string>
+    <string name="settings_section_alerts_desc">Yağmur, don, sıcak, UV, hava kalitesi ve günlük özet</string>
     <string name="settings_language_title">Dil</string>
     <string name="settings_language_system">Sistem</string>
     <string name="settings_language_en">English</string>
@@ -179,6 +179,7 @@
 
     <!-- Hava durumu ekranı (ana ekran) -->
     <string name="home_back">Geri</string>
+    <string name="home_open_places">Konumları aç</string>
     <string name="home_more_options">Diğer seçenekler</string>
     <string name="home_hourly_title">Saatlik tahmin</string>
     <plurals name="home_daily_title">
@@ -264,6 +265,16 @@
     <string name="alert_high_uv_body">Bugün UV indeksi %1$d seviyesine çıkacak</string>
     <string name="alert_poor_air_title">Kötü hava kalitesi</string>
     <string name="alert_poor_air_body">Avrupa AQI %1$d</string>
+    <string name="notification_channel_daily_summary">Günlük özet</string>
+    <string name="daily_summary_title">Bugün: %1$s / %2$s</string>
+    <string name="daily_summary_title_place">%1$s, bugün: %2$s / %3$s</string>
+    <string name="daily_summary_rain_from">%1$s civarından itibaren yağmur bekleniyor</string>
+    <string name="daily_summary_rain_chance">%%%1$d yağış ihtimali</string>
+    <string name="daily_summary_dry">Yağış beklenmiyor</string>
+    <string name="settings_daily_summary_section">Günlük özet</string>
+    <string name="settings_daily_summary_title">Sabah özeti</string>
+    <string name="settings_daily_summary_time">Saat</string>
+    <string name="settings_daily_summary_desc">Seçtiğin saatte mevcut konum için bugünün en yüksek ve en düşük sıcaklığını ve yağış ihtimalini gösteren bir bildirim.</string>
     <string name="settings_alerts_title">Uyarılar</string>
     <string name="settings_alerts_desc">Her arka plan senkronizasyonunda mevcut konum için kontrol edilir. 22:00–07:00 arası uyarı gönderilmez.</string>
     <string name="settings_alerts_blocked">SkyLayer bildirimleri kapalı</string>
