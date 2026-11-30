@@ -1,6 +1,8 @@
 package com.savsir.skylayer.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,8 +24,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -157,29 +162,33 @@ fun WeatherHomeScreen(
                         Text(
                             text = locationLabel,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        // Says the name opens the places list
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = stringResource(R.string.home_open_places),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                subtitle = updatedLabel?.let { label ->
+                    {
+                        Text(
+                            text = label,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
-                subtitle = if (updatedLabel != null || pageCount > 1) {
-                    {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (pageCount > 1) {
-                                PageDots(count = pageCount, selected = pagerState.currentPage)
-                            }
-                            if (updatedLabel != null) {
-                                Text(
-                                    text = updatedLabel,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
                 actions = {
+                    IconButton(onClick = { viewModel.openSheet(StudioSheet.ADD_PLACE) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddLocationAlt,
+                            contentDescription = stringResource(R.string.places_add_title)
+                        )
+                    }
                     IconButton(onClick = { viewModel.openSheet(StudioSheet.SETTINGS) }) {
                         Icon(
                             imageVector = Icons.Rounded.Settings,
@@ -219,46 +228,65 @@ fun WeatherHomeScreen(
             )
         }
     ) { innerPadding ->
-        HorizontalPager(
-            state = pagerState,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            key = { page -> savedPlaces.getOrNull(page - 1)?.id ?: CURRENT_PAGE_KEY }
-        ) { page ->
-            val place = savedPlaces.getOrNull(page - 1)
-            if (place == null) {
-                CurrentLocationPage(
-                    uiState = uiState,
-                    wallpaperStorage = wallpaperStorage,
-                    viewModel = viewModel,
-                    nowMillis = nowMillis,
-                    nestedScrollConnection = scrollBehavior.nestedScrollConnection,
-                    onOpenStudio = onOpenStudio,
-                    onPickWallpaper = onPickWallpaper,
-                    onApplyWallpaper = onApplyWallpaper,
-                    onRequestLocationPermission = onRequestLocationPermission
+                .padding(innerPadding)
+        ) {
+            // Under the top bar rather than in its subtitle: the subtitle slot is sized for one line of
+            // text and clips the marks
+            if (pageCount > 1) {
+                PageIndicator(
+                    count = pageCount,
+                    selected = pagerState.currentPage,
+                    firstIsDeviceLocation = snapshot.settings.locationMode == LocationMode.GPS,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .padding(horizontal = 16.dp)
                 )
-            } else {
-                val cached = uiState.placeWeather[place.id]
-                val placeWeather = cached?.weather ?: WeatherState(locationName = place.name)
-                WeatherPage(
-                    weather = placeWeather,
-                    forecast = cached?.forecast,
-                    settings = snapshot.settings,
-                    freshness = Freshness.of(
-                        updatedAtMillis = placeWeather.updatedAtMillis,
+            }
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                key = { page -> savedPlaces.getOrNull(page - 1)?.id ?: CURRENT_PAGE_KEY }
+            ) { page ->
+                val place = savedPlaces.getOrNull(page - 1)
+                if (place == null) {
+                    CurrentLocationPage(
+                        uiState = uiState,
+                        wallpaperStorage = wallpaperStorage,
+                        viewModel = viewModel,
                         nowMillis = nowMillis,
-                        syncInterval = SyncInterval.THIRTY_MINUTES,
-                        isOnline = transient.isOnline
-                    ),
-                    nowMillis = nowMillis,
-                    isRefreshing = place.id in transient.refreshingPlaceIds,
-                    onRefresh = { viewModel.refreshPlace(place.id) },
-                    onChooseLocation = { viewModel.openSheet(StudioSheet.PLACES) },
-                    nestedScrollConnection = scrollBehavior.nestedScrollConnection,
-                    footer = { Spacer(Modifier.height(24.dp)) }
-                )
+                        nestedScrollConnection = scrollBehavior.nestedScrollConnection,
+                        onOpenStudio = onOpenStudio,
+                        onPickWallpaper = onPickWallpaper,
+                        onApplyWallpaper = onApplyWallpaper,
+                        onRequestLocationPermission = onRequestLocationPermission
+                    )
+                } else {
+                    val cached = uiState.placeWeather[place.id]
+                    val placeWeather = cached?.weather ?: WeatherState(locationName = place.name)
+                    WeatherPage(
+                        weather = placeWeather,
+                        forecast = cached?.forecast,
+                        settings = snapshot.settings,
+                        freshness = Freshness.of(
+                            updatedAtMillis = placeWeather.updatedAtMillis,
+                            nowMillis = nowMillis,
+                            syncInterval = SyncInterval.THIRTY_MINUTES,
+                            isOnline = transient.isOnline
+                        ),
+                        nowMillis = nowMillis,
+                        isRefreshing = place.id in transient.refreshingPlaceIds,
+                        onRefresh = { viewModel.refreshPlace(place.id) },
+                        onChooseLocation = { viewModel.openSheet(StudioSheet.PLACES) },
+                        nestedScrollConnection = scrollBehavior.nestedScrollConnection,
+                        footer = { Spacer(Modifier.height(24.dp)) }
+                    )
+                }
             }
         }
     }
@@ -343,23 +371,52 @@ private fun CurrentLocationPage(
     )
 }
 
-/** One dot per home page, the page in view filled with the primary colour. */
+/**
+ * One mark per home page, as in weather apps: the current location's page is an arrow when it
+ * follows the device, the others are dots, and the page in view grows and takes the primary colour.
+ */
 @Composable
-private fun PageDots(count: Int, selected: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun PageIndicator(
+    count: Int,
+    selected: Int,
+    firstIsDeviceLocation: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         repeat(count) { index ->
-            Box(
-                modifier = Modifier
-                    .size(if (index == selected) 8.dp else 6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (index == selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        }
-                    )
+            val isSelected = index == selected
+            val color by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                label = "pageMarkColor"
             )
+            if (index == 0 && firstIsDeviceLocation) {
+                Icon(
+                    imageVector = Icons.Rounded.NearMe,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(if (isSelected) 16.dp else 12.dp)
+                )
+            } else {
+                val width by animateDpAsState(
+                    targetValue = if (isSelected) 20.dp else 8.dp,
+                    label = "pageMarkWidth"
+                )
+                Box(
+                    modifier = Modifier
+                        .height(8.dp)
+                        .width(width)
+                        .clip(CircleShape)
+                        .background(color)
+                )
+            }
         }
     }
 }

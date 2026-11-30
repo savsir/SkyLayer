@@ -33,6 +33,7 @@ import com.savsir.skylayer.domain.model.SavedPlaces
  * The home pages: the current location first (it opens the location sheet, since it is the one
  * the wallpaper follows), then the saved places, and a city search to add more.
  *
+ * [focusSearch] puts the cursor in the city search right away, for the add button.
  * [onSelectPage] gets the home pager page of a saved place (its list index + 1).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,7 +51,8 @@ fun PlacesBottomSheet(
     onSelectPage: (Int) -> Unit,
     onRemovePlace: (String) -> Unit,
     onQueryChange: (String, String) -> Unit,
-    onAddPlace: (CitySearchResult) -> Unit
+    onAddPlace: (CitySearchResult) -> Unit,
+    focusSearch: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isFull = places.size >= SavedPlaces.MAX_PLACES
@@ -125,7 +127,8 @@ fun PlacesBottomSheet(
                 searchFailed = searchFailed,
                 onQueryChange = onQueryChange,
                 onSelectCity = onAddPlace,
-                enabled = !isFull
+                enabled = !isFull,
+                autoFocus = focusSearch && !isFull
             )
         }
     }
