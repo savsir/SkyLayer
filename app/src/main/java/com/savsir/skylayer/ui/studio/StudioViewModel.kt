@@ -51,8 +51,7 @@ enum class StudioSheet {
     LOCATION,
     SETTINGS,
     HOW_TO_USE,
-    PLACES,
-    PRIVACY
+    PLACES
 }
 
 data class StudioTransientState(

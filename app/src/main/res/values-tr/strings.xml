@@ -109,6 +109,16 @@
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Ayarlar</string>
+    <string name="settings_section_general">Genel</string>
+    <string name="settings_section_weather">Hava durumu verisi</string>
+    <string name="settings_section_units">Birimler</string>
+    <string name="settings_section_wallpaper">Canlı duvar kağıdı</string>
+    <string name="settings_section_about">Hakkında</string>
+    <string name="settings_section_general_desc">Dil</string>
+    <string name="settings_section_weather_desc">Sağlayıcı ve arka plan güncellemeleri</string>
+    <string name="settings_section_units_desc">Sıcaklık, rüzgâr, basınç, yağış</string>
+    <string name="settings_section_wallpaper_desc">Efekt süresi, yeniden oynatma ve pil</string>
+    <string name="settings_section_alerts_desc">Yağmur, don, sıcak, UV ve hava kalitesi</string>
     <string name="settings_language_title">Dil</string>
     <string name="settings_language_system">Sistem</string>
     <string name="settings_language_en">English</string>
@@ -126,7 +136,7 @@
     <string name="settings_interval_30m">30 dk</string>
     <string name="settings_interval_1h">1 saat</string>
     <string name="settings_interval_3h">3 saat</string>
-    <string name="settings_units_title">Sıcaklık Birimi</string>
+    <string name="settings_units_title">Sıcaklık</string>
     <string name="settings_unit_celsius">Santigrat (°C)</string>
     <string name="settings_unit_fahrenheit">Fahrenhayt (°F)</string>
     <string name="settings_battery_saver_title">Uyarlanabilir Pil Tasarrufu</string>

@@ -110,6 +110,16 @@
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Settings</string>
+    <string name="settings_section_general">General</string>
+    <string name="settings_section_weather">Weather data</string>
+    <string name="settings_section_units">Units</string>
+    <string name="settings_section_wallpaper">Live wallpaper</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_section_general_desc">Language</string>
+    <string name="settings_section_weather_desc">Provider and background updates</string>
+    <string name="settings_section_units_desc">Temperature, wind, pressure, precipitation</string>
+    <string name="settings_section_wallpaper_desc">Effect duration, replay and battery</string>
+    <string name="settings_section_alerts_desc">Rain, frost, heat, UV and air quality</string>
     <string name="settings_language_title">Language</string>
     <string name="settings_language_system">System</string>
     <string name="settings_language_en">English</string>
@@ -127,7 +137,7 @@
     <string name="settings_interval_30m">30 min</string>
     <string name="settings_interval_1h">1 hour</string>
     <string name="settings_interval_3h">3 hours</string>
-    <string name="settings_units_title">Temperature Unit</string>
+    <string name="settings_units_title">Temperature</string>
     <string name="settings_unit_celsius">Celsius (°C)</string>
     <string name="settings_unit_fahrenheit">Fahrenheit (°F)</string>
     <string name="settings_battery_saver_title">Adaptive Battery Saver</string>

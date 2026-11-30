@@ -1,5 +1,10 @@
 package com.savsir.skylayer.ui.studio
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,8 +18,7 @@ import com.savsir.skylayer.ui.sheets.EffectsBottomSheet
 import com.savsir.skylayer.ui.sheets.HowToUseBottomSheet
 import com.savsir.skylayer.ui.sheets.LocationBottomSheet
 import com.savsir.skylayer.ui.sheets.PlacesBottomSheet
-import com.savsir.skylayer.ui.sheets.PrivacyBottomSheet
-import com.savsir.skylayer.ui.sheets.SettingsBottomSheet
+import com.savsir.skylayer.ui.settings.SettingsScreen
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -105,29 +109,8 @@ fun SkyLayerSheetHost(
                 onSelectCity = { viewModel.selectManualCity(it) }
             )
         }
-        StudioSheet.SETTINGS -> {
-            SettingsBottomSheet(
-                settings = snapshot.settings,
-                config = snapshot.config,
-                onDismiss = { viewModel.closeSheet() },
-                onLanguageChanged = { viewModel.setLanguage(it) },
-                onProviderChanged = { viewModel.setProvider(it) },
-                onSaveApiKey = { viewModel.saveOpenWeatherApiKey(it) },
-                onSyncIntervalChanged = { viewModel.setSyncInterval(it) },
-                onTemperatureUnitChanged = { viewModel.setTemperatureUnit(it) },
-                onWindSpeedUnitChanged = { viewModel.setWindSpeedUnit(it) },
-                onPressureUnitChanged = { viewModel.setPressureUnit(it) },
-                onPrecipitationUnitChanged = { viewModel.setPrecipitationUnit(it) },
-                onEffectDurationChanged = { viewModel.setEffectDuration(it) },
-                onReplayOnHomeReturnChanged = { viewModel.setReplayOnHomeReturn(it) },
-                onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) },
-                canNotify = transient.canNotify,
-                onAlertEnabledChanged = { type, enabled -> viewModel.setAlertEnabled(type, enabled) },
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onOpenAppSettings = onOpenAppSettings,
-                onOpenPrivacy = { viewModel.openSheet(StudioSheet.PRIVACY) }
-            )
-        }
+        // Full-screen page, drawn below
+        StudioSheet.SETTINGS -> Unit
         StudioSheet.HOW_TO_USE -> {
             HowToUseBottomSheet(
                 onDismiss = { viewModel.closeSheet() }
@@ -152,11 +135,34 @@ fun SkyLayerSheetHost(
                 onAddPlace = { viewModel.addPlace(it) }
             )
         }
-        StudioSheet.PRIVACY -> {
-            PrivacyBottomSheet(
-                onDismiss = { viewModel.closeSheet() }
-            )
-        }
         null -> Unit
+    }
+
+    AnimatedVisibility(
+        visible = transient.activeSheet == StudioSheet.SETTINGS,
+        enter = slideInHorizontally { it / 4 } + fadeIn(),
+        exit = slideOutHorizontally { it / 4 } + fadeOut()
+    ) {
+        SettingsScreen(
+            settings = snapshot.settings,
+            config = snapshot.config,
+            snackbarHostState = snackbarHostState,
+            onBack = { viewModel.closeSheet() },
+            onLanguageChanged = { viewModel.setLanguage(it) },
+            onProviderChanged = { viewModel.setProvider(it) },
+            onSaveApiKey = { viewModel.saveOpenWeatherApiKey(it) },
+            onSyncIntervalChanged = { viewModel.setSyncInterval(it) },
+            onTemperatureUnitChanged = { viewModel.setTemperatureUnit(it) },
+            onWindSpeedUnitChanged = { viewModel.setWindSpeedUnit(it) },
+            onPressureUnitChanged = { viewModel.setPressureUnit(it) },
+            onPrecipitationUnitChanged = { viewModel.setPrecipitationUnit(it) },
+            onEffectDurationChanged = { viewModel.setEffectDuration(it) },
+            onReplayOnHomeReturnChanged = { viewModel.setReplayOnHomeReturn(it) },
+            onBatterySaverChanged = { viewModel.setBatterySaverAdaptive(it) },
+            canNotify = transient.canNotify,
+            onAlertEnabledChanged = { type, enabled -> viewModel.setAlertEnabled(type, enabled) },
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onOpenAppSettings = onOpenAppSettings
+        )
     }
 }
