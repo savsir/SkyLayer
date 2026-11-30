@@ -22,6 +22,7 @@ import com.savsir.skylayer.widget.WeatherWidget
 import com.savsir.skylayer.worker.WeatherSyncWorker
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.android.Android
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
@@ -54,6 +55,12 @@ class SkyLayerContainer(context: Application) {
     }
 
     private val httpClient = HttpClient(Android) {
+        // Without limits a request on a weak connection could hang the refresh indicator for minutes
+        install(HttpTimeout) {
+            connectTimeoutMillis = 10_000L
+            socketTimeoutMillis = 15_000L
+            requestTimeoutMillis = 20_000L
+        }
         install(ContentNegotiation) {
             json(jsonConfig)
         }

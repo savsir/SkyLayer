@@ -8,13 +8,16 @@ import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.os.Build
+import android.os.SystemClock
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.savsir.skylayer.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -34,12 +37,6 @@ fun backgroundLocationOptionLabel(context: Context): String {
     }
     return context.getString(R.string.sheet_location_background_allow)
 }
-
-data class ResolvedLocation(
-    val latitude: Double,
-    val longitude: Double,
-    val cityName: String
-)
 
 class LocationTracker(private val context: Context) {
 
@@ -72,30 +69,54 @@ class LocationTracker(private val context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    @SuppressLint("MissingPermission")
-    suspend fun getCurrentLocation(): ResolvedLocation? {
+    /**
+     * The device position without the city name, so the weather requests can start while the name
+     * is still being resolved. Null without permission or when no position could be found in time.
+     */
+    suspend fun getCurrentPosition(): Location? {
         if (!hasLocationPermission()) return null
-        val location = fetchCurrentOrLastLocation() ?: return null
-        val city = resolveCityName(location.latitude, location.longitude)
-        return ResolvedLocation(
-            latitude = location.latitude,
-            longitude = location.longitude,
-            cityName = city
-        )
+        return fetchCurrentOrLastLocation()
+    }
+
+    /**
+     * A recent last-known fix is used right away. Otherwise a fresh fix is waited for at most
+     * [CURRENT_FIX_TIMEOUT_MS] (indoors it can take far longer), then any last-known fix is taken.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun fetchCurrentOrLastLocation(): Location? {
+        val last = lastKnownLocation()
+        if (last != null && last.ageMillis() <= RECENT_FIX_MAX_AGE_MS) return last
+
+        val tokenSource = CancellationTokenSource()
+        val current = try {
+            withTimeoutOrNull(CURRENT_FIX_TIMEOUT_MS) {
+                fusedClient.getCurrentLocation(
+                    Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    tokenSource.token
+                ).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } finally {
+            // Stops the location request when the timeout or the caller gave up on it
+            tokenSource.cancel()
+        }
+        return current ?: last
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun fetchCurrentOrLastLocation(): Location? {
-        val tokenSource = CancellationTokenSource()
-        return runCatching {
-            fusedClient.getCurrentLocation(
-                Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                tokenSource.token
-            ).await()
-        }.getOrNull() ?: runCatching {
-            fusedClient.lastLocation.await()
-        }.getOrNull()
+    private suspend fun lastKnownLocation(): Location? = try {
+        withTimeoutOrNull(LAST_FIX_TIMEOUT_MS) { fusedClient.lastLocation.await() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
+
+    private fun Location.ageMillis(): Long =
+        (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L
 
     suspend fun resolveCityName(latitude: Double, longitude: Double): String =
         withContext(Dispatchers.IO) {
@@ -127,8 +148,13 @@ class LocationTracker(private val context: Context) {
                         }
                     }.orEmpty()
                 } else {
-                    @Suppress("DEPRECATION")
-                    geocoder.getFromLocation(latitude, longitude, 1).orEmpty()
+                    // Blocking call without its own limit; interrupted when the timeout hits
+                    withTimeoutOrNull(GEOCODE_TIMEOUT_MS) {
+                        runInterruptible {
+                            @Suppress("DEPRECATION")
+                            geocoder.getFromLocation(latitude, longitude, 1)
+                        }
+                    }.orEmpty()
                 }
                 val address = addresses.firstOrNull()
                 address?.locality
@@ -139,6 +165,9 @@ class LocationTracker(private val context: Context) {
         }
 
     private companion object {
-        const val GEOCODE_TIMEOUT_MS = 10_000L
+        const val GEOCODE_TIMEOUT_MS = 6_000L
+        const val CURRENT_FIX_TIMEOUT_MS = 8_000L
+        const val LAST_FIX_TIMEOUT_MS = 2_000L
+        const val RECENT_FIX_MAX_AGE_MS = 5 * 60_000L
     }
 }
