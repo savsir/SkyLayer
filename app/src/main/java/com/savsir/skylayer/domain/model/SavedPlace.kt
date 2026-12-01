@@ -31,10 +31,9 @@ object SavedPlaces {
         "%.3f,%.3f".format(Locale.ROOT, latitude, longitude)
 
     fun fromSearch(result: CitySearchResult): SavedPlace {
-        val name = if (result.country.isNotBlank()) "${result.name}, ${result.country}" else result.name
         return SavedPlace(
             id = idFor(result.latitude, result.longitude),
-            name = name,
+            name = result.displayName(),
             latitude = result.latitude,
             longitude = result.longitude
         )

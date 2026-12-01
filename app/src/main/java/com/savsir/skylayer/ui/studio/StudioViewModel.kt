@@ -565,11 +565,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectManualCity(city: CitySearchResult) {
         viewModelScope.launch {
-            val displayName = if (city.country.isNotBlank()) {
-                "${city.name}, ${city.country}"
-            } else {
-                city.name
-            }
+            val displayName = city.displayName()
             container.preferences.updateSettings {
                 it.copy(
                     locationMode = LocationMode.MANUAL_CITY,

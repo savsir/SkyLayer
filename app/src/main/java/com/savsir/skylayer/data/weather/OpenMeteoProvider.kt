@@ -15,6 +15,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class OpenMeteoProvider(
@@ -183,10 +184,11 @@ class OpenMeteoProvider(
             parameter("format", "json")
         }.body()
 
+        val displayLocale = Locale.forLanguageTag(lang)
         return response.results.orEmpty().map { item ->
             CitySearchResult(
                 name = item.name,
-                country = item.country.orEmpty(),
+                country = shortCountryName(item.countryCode, displayLocale) ?: item.country.orEmpty(),
                 admin1 = item.admin1,
                 latitude = item.latitude,
                 longitude = item.longitude
@@ -267,10 +269,21 @@ class OpenMeteoProvider(
         val results: List<GeocodingItem>? = null
     )
 
+    /**
+     * The country's everyday name ("Türkiye") from its ISO code; the geocoder's own field can be
+     * the official one ("Türkiye Cumhuriyeti"). Null when the code is missing or unknown.
+     */
+    private fun shortCountryName(code: String?, locale: Locale): String? {
+        val iso = code?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.length == 2 } ?: return null
+        return Locale("", iso).getDisplayCountry(locale)
+            .takeIf { it.isNotBlank() && !it.equals(iso, ignoreCase = true) }
+    }
+
     @Serializable
     internal data class GeocodingItem(
         val name: String,
         val country: String? = null,
+        @SerialName("country_code") val countryCode: String? = null,
         val admin1: String? = null,
         val latitude: Double,
         val longitude: Double

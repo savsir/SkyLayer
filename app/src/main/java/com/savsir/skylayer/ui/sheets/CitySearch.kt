@@ -108,7 +108,7 @@ internal fun CitySearch(
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
                         items(results) { city ->
                             val subtitle = listOfNotNull(
-                                city.admin1?.takeIf { it.isNotBlank() },
+                                city.region(),
                                 city.country.takeIf { it.isNotBlank() }
                             ).joinToString(", ")
 

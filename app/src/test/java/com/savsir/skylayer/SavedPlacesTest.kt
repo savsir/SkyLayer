@@ -1,5 +1,6 @@
 package com.savsir.skylayer
 
+import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.SavedPlace
 import com.savsir.skylayer.domain.model.SavedPlaces
 import org.junit.Assert.assertEquals
@@ -23,4 +24,16 @@ class SavedPlacesTest {
     }
 
     @Test fun `remove drops by id`() = assertTrue(SavedPlaces.remove(listOf(p(1.0, 1.0)), SavedPlaces.idFor(1.0, 1.0)).isEmpty())
+
+    private fun city(name: String, admin1: String?, country: String = "Türkiye") =
+        CitySearchResult(name = name, country = country, admin1 = admin1, latitude = 0.0, longitude = 0.0)
+
+    @Test fun `picked city reads as city and province`() =
+        assertEquals("Altınova, Yalova", SavedPlaces.fromSearch(city("Altınova", "Yalova")).name)
+
+    @Test fun `province repeating the city falls back to the country`() =
+        assertEquals("İstanbul, Türkiye", city("İstanbul", "İstanbul").displayName())
+
+    @Test fun `no province or country leaves the bare name`() =
+        assertEquals("Atlantis", city("Atlantis", null, country = "").displayName())
 }
