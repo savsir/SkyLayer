@@ -56,6 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -74,6 +77,7 @@ import com.savsir.skylayer.ui.studio.StudioViewModel
 import kotlinx.coroutines.delay
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.math.roundToInt
 
 /**
  * The app's main screen: one page per place, the current location first, each with today's
@@ -236,15 +240,38 @@ fun WeatherHomeScreen(
             // Under the top bar rather than in its subtitle: the subtitle slot is sized for one line of
             // text and clips the marks
             if (pageCount > 1) {
-                PageIndicator(
-                    count = pageCount,
-                    selected = pagerState.currentPage,
-                    firstIsDeviceLocation = snapshot.settings.locationMode == LocationMode.GPS,
+                // Only while the top bar is expanded: the marks fold away with it as the page
+                // scrolls, following the finger rather than popping. The fraction is read in the
+                // layout and draw phases so scrolling doesn't recompose the screen every frame.
+                val collapsedFraction = { scrollBehavior.state.collapsedFraction }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(24.dp)
-                        .padding(horizontal = 16.dp)
-                )
+                        .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val shown = (1f - collapsedFraction()).coerceIn(0f, 1f)
+                            layout(placeable.width, (placeable.height * shown).roundToInt()) {
+                                placeable.placeRelative(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            // Gone by the time the bar is half collapsed
+                            alpha = (1f - collapsedFraction() * 2f).coerceIn(0f, 1f)
+                        }
+                ) {
+                    PageIndicator(
+                        count = pageCount,
+                        selected = pagerState.currentPage,
+                        firstIsDeviceLocation = snapshot.settings.locationMode == LocationMode.GPS,
+                        // The top bar already leaves about 24dp under its subtitle; the same gap under
+                        // the marks keeps them midway between the subtitle and the first card
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
+                            .height(16.dp)
+                    )
+                }
             }
             HorizontalPager(
                 state = pagerState,
