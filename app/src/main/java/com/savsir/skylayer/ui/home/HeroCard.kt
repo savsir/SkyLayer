@@ -1,5 +1,8 @@
 package com.savsir.skylayer.ui.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +29,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
@@ -38,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.savsir.skylayer.R
+import com.savsir.skylayer.domain.model.SkyPalette
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.ui.components.iconVector
 
@@ -48,41 +55,43 @@ internal fun WeatherEffectType.badgeShape(): Shape = when (this) {
     WeatherEffectType.CLEAR_DAY -> MaterialShapes.Sunny
     WeatherEffectType.CLEAR_NIGHT -> MaterialShapes.Circle
     WeatherEffectType.PARTLY_CLOUDY -> MaterialShapes.Cookie9Sided
-    WeatherEffectType.CLOUDY, WeatherEffectType.FOG -> MaterialShapes.Puffy
+    // Not Puffy: it is wider than tall and looks squashed behind the icon
+    WeatherEffectType.CLOUDY, WeatherEffectType.FOG -> MaterialShapes.Clover8Leaf
     WeatherEffectType.DRIZZLE, WeatherEffectType.RAIN, WeatherEffectType.HEAVY_RAIN -> MaterialShapes.Cookie12Sided
     WeatherEffectType.THUNDERSTORM, WeatherEffectType.HAIL -> MaterialShapes.SoftBurst
     WeatherEffectType.SNOW, WeatherEffectType.SLEET -> MaterialShapes.Flower
 }.toShape()
 
-internal data class HeroColors(val container: Color, val content: Color, val badge: Color, val onBadge: Color)
+/** Lightens the sky behind the weather icon; white on every sky, so the icon stays readable. */
+private const val BADGE_ALPHA_ON_DARK = 0.18f
+private const val BADGE_ALPHA_ON_LIGHT = 0.36f
+private const val SKY_CHANGE_MS = 800
 
-@Composable
-internal fun WeatherEffectType.heroColors(): HeroColors {
-    val c = MaterialTheme.colorScheme
-    return when (this) {
-        WeatherEffectType.CLEAR_DAY, WeatherEffectType.PARTLY_CLOUDY ->
-            HeroColors(c.primaryContainer, c.onPrimaryContainer, c.primary, c.onPrimary)
-        WeatherEffectType.CLEAR_NIGHT ->
-            HeroColors(c.tertiaryContainer, c.onTertiaryContainer, c.tertiary, c.onTertiary)
-        else ->
-            HeroColors(c.secondaryContainer, c.onSecondaryContainer, c.secondary, c.onSecondary)
-    }
-}
-
+/** The current weather on the sky of its place and hour ([sky]), whatever the app's theme. */
 @Composable
 internal fun HeroCard(
     effect: WeatherEffectType,
+    sky: SkyPalette,
     temperature: String,
     highLow: String?,
     feelsLike: String?,
     isStale: Boolean
 ) {
-    val colors = effect.heroColors()
+    val heroSky = remember(sky) { HeroSky.of(sky) }
+    // The sky changes while the screen is open: let it pass over instead of jumping
+    val stops = List(HeroSky.STOP_COUNT) { index ->
+        animateColorAsState(Color(heroSky.stops[index]), tween(SKY_CHANGE_MS), label = "heroSky").value
+    }
+    val content by animateColorAsState(Color(heroSky.content), tween(SKY_CHANGE_MS), label = "heroContent")
+    val badgeAlpha = if (heroSky.content == HeroSky.LIGHT_CONTENT) BADGE_ALPHA_ON_DARK else BADGE_ALPHA_ON_LIGHT
+    val shape = RoundedCornerShape(40.dp)
     Surface(
-        shape = RoundedCornerShape(40.dp),
-        color = colors.container,
-        contentColor = colors.content,
-        modifier = Modifier.fillMaxWidth()
+        shape = shape,
+        color = Color.Transparent,
+        contentColor = content,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(stops), shape)
     ) {
         Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -100,14 +109,13 @@ internal fun HeroCard(
                 Box(
                     modifier = Modifier
                         .size(112.dp)
-                        .clip(effect.badgeShape()),
+                        .background(Color.White.copy(alpha = badgeAlpha), effect.badgeShape()),
                     contentAlignment = Alignment.Center
                 ) {
-                    Surface(color = colors.badge, modifier = Modifier.fillMaxSize()) {}
                     Icon(
                         imageVector = effect.iconVector(),
                         contentDescription = null,
-                        tint = colors.onBadge,
+                        tint = content,
                         modifier = Modifier.size(56.dp)
                     )
                 }
@@ -122,8 +130,7 @@ internal fun HeroCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = secondLine,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.content.copy(alpha = 0.8f)
+                    style = MaterialTheme.typography.titleMedium
                 )
             }
             if (isStale) {

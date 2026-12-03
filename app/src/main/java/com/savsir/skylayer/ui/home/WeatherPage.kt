@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.DataFreshness
+import com.savsir.skylayer.domain.model.SkyPalette
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherState
@@ -106,6 +107,8 @@ internal fun WeatherPage(
             if (hasWeather) {
                 HeroCard(
                     effect = effect,
+                    // From this place's own sunrise and sunset, so each page has its own sky
+                    sky = SkyPalette.of(weather.skyMomentAt(nowMillis), effect),
                     temperature = UnitFormat.temperature(weather.temperatureCelsius, unit),
                     highLow = today?.let {
                         stringResource(
