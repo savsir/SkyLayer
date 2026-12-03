@@ -220,7 +220,7 @@ internal class VideoWallpaperPresenter(
             // The plain frame is the wallpaper as it is: weather light, light phase, dust and frost
             // all fade out with the effect. Day/night still picks the built-in backdrop.
             "$wallpaperVersion|$wallpaperScale|$wallpaperOffsetX|$wallpaperOffsetY|$width|$height|" +
-                "${snap.activeIsDaylight}"
+                "${snap.activeIsDaylight}|${snap.activeSkyPalette}"
         }
         if (wantedStillKey != stillKey || stillPixels == null) {
             val built = runCatching { buildStillFrame(snap) }

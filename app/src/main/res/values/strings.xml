@@ -6,6 +6,8 @@
 
     <!-- Studio Screen -->
     <string name="studio_pick_wallpaper">Wallpaper</string>
+    <string name="studio_sky_background">Sky background</string>
+    <string name="studio_sky_cta">Use a live sky</string>
     <string name="studio_effects">Effects</string>
     <string name="studio_effect_test_cta">Effect Test</string>
     <string name="studio_depth_toggle">Depth</string>
@@ -21,7 +23,7 @@
     <string name="studio_live_badge">Live</string>
 
     <string name="studio_empty_title">Choose your canvas</string>
-    <string name="studio_empty_subtitle">Pick any photo from your device to overlay live Pixel-style weather and subject depth.</string>
+    <string name="studio_empty_subtitle">Pick any photo from your device to overlay live Pixel-style weather and subject depth, or use a sky whose colors follow the sun.</string>
     <string name="studio_empty_cta">Choose Wallpaper</string>
 
     <string name="studio_processing_depth">Analyzing subject depth…</string>
@@ -152,7 +154,7 @@
     <!-- How to Use Sheet -->
     <string name="sheet_help_title">How to Use</string>
     <string name="sheet_help_wallpaper_title">Choosing &amp; Adjusting Wallpaper</string>
-    <string name="sheet_help_wallpaper_desc">Tap the Wallpaper icon in the bottom bar to pick a photo. Pinch with two fingers to zoom in or out, drag to position it, and double-tap to reset framing. When ready, tap Set Wallpaper to confirm SkyLayer on your home or lock screen.</string>
+    <string name="sheet_help_wallpaper_desc">Tap the Wallpaper icon in the bottom bar to pick a photo. Pinch with two fingers to zoom in or out, drag to position it, and double-tap to reset framing. The Sky background icon replaces the photo with a sky whose colors follow the sun and the weather; tap it again to get your photo back. When ready, tap Set Wallpaper to confirm SkyLayer on your home or lock screen.</string>
     <string name="sheet_help_weather_title">Live Weather Effects</string>
     <string name="sheet_help_weather_desc">SkyLayer automatically follows local weather and sunrise/sunset times to overlay subtle sunlight, moon and stars, clouds, rain, storm flashes, snow, or mist. Tap the place name at the top of the weather screen (or the weather pill in the studio) to switch between GPS and a fixed city, or configure effect duration and home-return replay in Settings.</string>
     <string name="sheet_help_depth_title">Subject Depth Separation</string>
@@ -212,7 +214,7 @@
     <string name="aqi_very_poor">Very poor</string>
     <string name="aqi_extremely_poor">Extremely poor</string>
     <string name="home_wallpaper_title">Live wallpaper</string>
-    <string name="home_wallpaper_subtitle">The weather outside, drawn live over your own photo on the home and lock screen.</string>
+    <string name="home_wallpaper_subtitle">The weather outside, drawn live over your own photo or a changing sky on the home and lock screen.</string>
     <string name="home_wallpaper_open">Open studio</string>
     <string name="home_data_source">Weather data: %1$s</string>
     <string-array name="home_wind_directions">

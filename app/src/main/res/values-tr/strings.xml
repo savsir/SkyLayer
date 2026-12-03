@@ -6,6 +6,8 @@
 
     <!-- Studio Screen -->
     <string name="studio_pick_wallpaper">Duvar Kağıdı</string>
+    <string name="studio_sky_background">Gökyüzü arka planı</string>
+    <string name="studio_sky_cta">Canlı gökyüzü kullan</string>
     <string name="studio_effects">Efektler</string>
     <string name="studio_effect_test_cta">Efekt Testi</string>
     <string name="studio_depth_toggle">Derinlik</string>
@@ -21,7 +23,7 @@
     <string name="studio_live_badge">Canlı</string>
 
     <string name="studio_empty_title">Tuvalinizi seçin</string>
-    <string name="studio_empty_subtitle">Cihazınızdan bir fotoğraf seçerek üzerine Pixel tarzı canlı hava durumu ve özne derinliği ekleyin.</string>
+    <string name="studio_empty_subtitle">Cihazınızdan bir fotoğraf seçerek üzerine Pixel tarzı canlı hava durumu ve özne derinliği ekleyin ya da renkleri güneşi izleyen bir gökyüzü kullanın.</string>
     <string name="studio_empty_cta">Duvar Kağıdı Seç</string>
 
     <string name="studio_processing_depth">Özne derinliği analiz ediliyor…</string>
@@ -151,7 +153,7 @@
     <!-- How to Use Sheet -->
     <string name="sheet_help_title">Nasıl Kullanılır?</string>
     <string name="sheet_help_wallpaper_title">Duvar Kağıdı Seçimi ve Düzenleme</string>
-    <string name="sheet_help_wallpaper_desc">Alt çubuktaki Duvar Kağıdı simgesine dokunarak galerinizden bir fotoğraf seçin. Görseli iki parmakla yakınlaştırıp uzaklaştırabilir, sürükleyerek hizalayabilir ve çift dokunarak konumunu sıfırlayabilirsiniz. Hazır olduğunuzda Duvar Kağıdı Yap butonuna dokunup sistem seçicisinden SkyLayer\'ı onaylayın.</string>
+    <string name="sheet_help_wallpaper_desc">Alt çubuktaki Duvar Kağıdı simgesine dokunarak galerinizden bir fotoğraf seçin. Görseli iki parmakla yakınlaştırıp uzaklaştırabilir, sürükleyerek hizalayabilir ve çift dokunarak konumunu sıfırlayabilirsiniz. Gökyüzü arka planı simgesi, fotoğrafın yerine renkleri güneşe ve havaya göre değişen bir gökyüzü koyar; fotoğrafınıza dönmek için yeniden dokunun. Hazır olduğunuzda Duvar Kağıdı Yap butonuna dokunup sistem seçicisinden SkyLayer\'ı onaylayın.</string>
     <string name="sheet_help_weather_title">Canlı Hava Durumu Efektleri</string>
     <string name="sheet_help_weather_desc">SkyLayer bulunduğunuz konumdaki hava durumunu ve gün doğumu/gün batımı saatlerini takip ederek duvar kağıdınıza güneş ışığı, ay ve yıldızlar, bulut, yağmur, fırtına parıltısı, kar veya sis efektlerini uygular. Hava durumu ekranının üstündeki konum adından (ya da stüdyodaki hava durumu kartından) GPS veya sabit şehir seçebilir, Ayarlar\'dan efekt süresini ve anasayfaya dönüşte tekrar oynatmayı düzenleyebilirsiniz.</string>
     <string name="sheet_help_depth_title">Özne Derinlik Ayrımı</string>
@@ -211,7 +213,7 @@
     <string name="aqi_very_poor">Çok kötü</string>
     <string name="aqi_extremely_poor">Son derece kötü</string>
     <string name="home_wallpaper_title">Canlı duvar kağıdı</string>
-    <string name="home_wallpaper_subtitle">Dışarıdaki hava, ana ve kilit ekranında kendi fotoğrafının üzerine canlı çizilir.</string>
+    <string name="home_wallpaper_subtitle">Dışarıdaki hava, ana ve kilit ekranında kendi fotoğrafının ya da değişen bir gökyüzünün üzerine canlı çizilir.</string>
     <string name="home_wallpaper_open">Stüdyoyu aç</string>
     <string name="home_data_source">Hava durumu verisi: %1$s</string>
     <string-array name="home_wind_directions">

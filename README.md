@@ -6,6 +6,7 @@ An Android weather app built with Jetpack Compose and Material 3 Expressive. Its
 
 - **Weather Screen:** Material 3 Expressive home screen with the current conditions, an hourly strip, a 7-day forecast with temperature ranges, and detail tiles (wind and direction, humidity, UV index, chance of rain, precipitation amount, cloud cover, pressure, sunrise/sunset). Pull down to refresh.
 - **Live Weather Effects:** Clear (day/night), partly cloudy, cloudy, fog, drizzle, rain, heavy rain, thunderstorm, and snow animations driven by live weather or preview mode.
+- **Sky Background:** Instead of a photo, the live wallpaper can draw a gradient sky whose colors follow your local sunrise and sunset (ten looks from dawn to night) and turn grey under clouds, rain and storms.
 - **Subject Depth Layering:** On-device subject segmentation using ML Kit (`play-services-mlkit-subject-segmentation`) to place weather effects behind foreground subjects.
 - **Weather Providers:**
   - **Open-Meteo** (default, free, no API key required) for current weather and city search.

@@ -215,6 +215,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                             nextMoon,
                             snapshot.weather.afterRainEndsAt(now),
                             snapshot.weather.nextSunSlotChangeAt(now),
+                            if (snapshot.config.skyBackground) snapshot.weather.nextSkyMomentChangeAt(now) else null,
                             SkyCalendar.nextNightChangeAt(now),
                             SkyCalendar.nextEclipseChangeAt(now)
                         ).min()
@@ -238,7 +239,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
             val cfg = snapshot.config
             val key = "${cfg.wallpaperPath}|${cfg.wallpaperVersion}|${cfg.wallpaperScale}|" +
-                "${cfg.wallpaperOffsetX}|${cfg.wallpaperOffsetY}"
+                "${cfg.wallpaperOffsetX}|${cfg.wallpaperOffsetY}|${cfg.skyBackground}"
             if (key == colorsKey) return
             colorsKey = key
             colorsJob?.cancel()

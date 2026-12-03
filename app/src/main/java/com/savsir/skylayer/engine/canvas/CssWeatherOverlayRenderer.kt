@@ -24,6 +24,7 @@ import com.savsir.skylayer.domain.model.DaylightPhase
 import com.savsir.skylayer.domain.model.EffectLevels
 import com.savsir.skylayer.domain.model.MoonPhase
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.SkyPalette
 import com.savsir.skylayer.domain.model.SunPosition
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherLevels
@@ -142,6 +143,8 @@ class CssWeatherOverlayRenderer(
     private var vpCacheOffX: Float = Float.NaN
     private var vpCacheOffY: Float = Float.NaN
     private var viewportWallpaperBitmap: Bitmap? = null
+    /** The sky [viewportWallpaperBitmap] holds; null when it holds the photo. */
+    private var vpSkyPalette: SkyPalette? = null
     private var viewportCutoutBitmap: Bitmap? = null
     private var viewportCutoutLeft: Float = 0f
     private var viewportCutoutTop: Float = 0f
@@ -432,7 +435,13 @@ class CssWeatherOverlayRenderer(
         val effectType = if (usePreviewOverride) snapshot.studioPreviewEffectType else snapshot.activeEffectType
         val isDaylight = if (usePreviewOverride) snapshot.studioPreviewIsDaylight else snapshot.activeIsDaylight
         val effectLevels = if (usePreviewOverride) snapshot.studioPreviewEffectLevels else snapshot.activeEffectLevels
-        val lightPhase = if (usePreviewOverride) snapshot.studioPreviewDaylightPhase else snapshot.activeDaylightPhase
+        val skyPalette = if (usePreviewOverride) snapshot.studioPreviewSkyPalette else snapshot.activeSkyPalette
+        val lightPhase = when {
+            // The sky already has the colors of the hour; a veil would tint it twice
+            skyPalette != null -> DaylightPhase.DAY
+            usePreviewOverride -> snapshot.studioPreviewDaylightPhase
+            else -> snapshot.activeDaylightPhase
+        }
         frameLightPhase = lightPhase
         frameSunPosition = if (usePreviewOverride) snapshot.studioPreviewSunPosition else snapshot.activeSunPosition
         frameMeteorShower = if (usePreviewOverride) snapshot.studioPreviewMeteorShower else snapshot.activeMeteorShower
@@ -444,10 +453,10 @@ class CssWeatherOverlayRenderer(
 
         ensureParticleBitmaps()
         ensureWallpaperAssets(
-            wallpaperPath = cfg.wallpaperPath,
-            maskPath = cfg.maskPath,
-            hasSubjectMask = cfg.hasSubjectMask,
-            version = cfg.wallpaperVersion
+            wallpaperPath = cfg.wallpaperPath.takeIf { skyPalette == null },
+            maskPath = cfg.maskPath.takeIf { skyPalette == null },
+            hasSubjectMask = cfg.hasSubjectMask && skyPalette == null,
+            version = if (skyPalette == null) cfg.wallpaperVersion else SKY_ASSETS_VERSION
         )
         ensureCachedShaders(safeW, safeH)
 
@@ -472,7 +481,9 @@ class CssWeatherOverlayRenderer(
             }
         }
         val useDepthCutout = cfg.depthEnabled && hasSubjectCutout && rawSubjectCutoutBitmap != null
-        if (!overrideTransformActive) {
+        if (skyPalette != null) {
+            ensureSkyViewport(safeW, safeH, skyPalette)
+        } else if (!overrideTransformActive) {
             ensureViewportCache(
                 safeW = safeW,
                 safeH = safeH,
@@ -2311,6 +2322,48 @@ class CssWeatherOverlayRenderer(
         vpCacheOffY = offY
     }
 
+    /**
+     * Puts the sky where the settled photo would be, so everything that reads the viewport
+     * wallpaper (weather light, the lens in the drops) works on it unchanged.
+     */
+    private fun ensureSkyViewport(width: Int, height: Int, palette: SkyPalette) {
+        val current = viewportWallpaperBitmap
+        if (current != null && !current.isRecycled && vpSkyPalette == palette &&
+            vpCacheW == width && vpCacheH == height
+        ) {
+            return
+        }
+        // The old bitmap is only dropped: earlier hardware-canvas frames may still read it
+        invalidateViewportCache()
+        viewportWallpaperBitmap = bakeSkyBitmap(width, height, palette)
+        vpSkyPalette = palette
+        vpCacheW = width
+        vpCacheH = height
+    }
+
+    /** The sky's gradient with a faint grain, which breaks up the bands of long, dark gradients. */
+    private fun bakeSkyBitmap(width: Int, height: Int, palette: SkyPalette): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bitmap)
+        val paint = Paint(Paint.DITHER_FLAG)
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, height.toFloat(), palette.colors(), null, Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+
+        // Fixed seed: the still frame and the clip must show the same grain
+        val random = java.util.Random(SKY_GRAIN_SEED)
+        val grain = IntArray(SKY_GRAIN_TILE_PX * SKY_GRAIN_TILE_PX) {
+            val tone = if (random.nextBoolean()) Color.WHITE else Color.BLACK
+            (random.nextInt(SKY_GRAIN_MAX_ALPHA + 1) shl 24) or (tone and 0x00FFFFFF)
+        }
+        val tile = Bitmap.createBitmap(grain, SKY_GRAIN_TILE_PX, SKY_GRAIN_TILE_PX, Bitmap.Config.ARGB_8888)
+        paint.shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        bitmap.setHasAlpha(false)
+        return bitmap
+    }
+
     /** [recycle] only when every frame was drawn on a software canvas (see [release]). */
     private fun invalidateViewportCache(recycle: Boolean = false) {
         if (recycle) {
@@ -2318,6 +2371,7 @@ class CssWeatherOverlayRenderer(
             viewportCutoutBitmap?.recycle()
         }
         viewportWallpaperBitmap = null
+        vpSkyPalette = null
         viewportCutoutBitmap = null
         vpCutoutOffscreen = false
         vpCacheW = 0
@@ -3345,6 +3399,13 @@ class CssWeatherOverlayRenderer(
             DaylightPhase.TWILIGHT -> TWILIGHT_TINT_COLOR
             DaylightPhase.NIGHT -> NIGHT_DIM_COLOR
         }
+        /** Stands in for the photo's version while the sky is drawn, so no photo stays loaded. */
+        private const val SKY_ASSETS_VERSION = Long.MIN_VALUE
+        private const val SKY_GRAIN_TILE_PX = 128
+        private const val SKY_GRAIN_SEED = 7L
+        /** Out of 255: two or three levels at most, invisible as texture. */
+        private const val SKY_GRAIN_MAX_ALPHA = 3
+
         const val MIN_WALLPAPER_SCALE = 1f
         const val MAX_WALLPAPER_SCALE = 3.5f
 

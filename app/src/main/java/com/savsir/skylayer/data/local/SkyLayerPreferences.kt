@@ -100,6 +100,7 @@ class SkyLayerPreferences(private val context: Context) {
         val WALLPAPER_SCALE = floatPreferencesKey("wallpaper_scale")
         val WALLPAPER_OFFSET_X = floatPreferencesKey("wallpaper_offset_x")
         val WALLPAPER_OFFSET_Y = floatPreferencesKey("wallpaper_offset_y")
+        val SKY_BACKGROUND = booleanPreferencesKey("sky_background")
 
         val WEATHER_EFFECT = stringPreferencesKey("weather_effect")
         val WEATHER_TEMP_C = doublePreferencesKey("weather_temp_c")
@@ -172,7 +173,8 @@ class SkyLayerPreferences(private val context: Context) {
                 wallpaperVersion = prefs[Keys.WALLPAPER_VERSION] ?: 0L,
                 wallpaperScale = prefs[Keys.WALLPAPER_SCALE] ?: 1f,
                 wallpaperOffsetX = prefs[Keys.WALLPAPER_OFFSET_X] ?: 0f,
-                wallpaperOffsetY = prefs[Keys.WALLPAPER_OFFSET_Y] ?: 0f
+                wallpaperOffsetY = prefs[Keys.WALLPAPER_OFFSET_Y] ?: 0f,
+                skyBackground = prefs[Keys.SKY_BACKGROUND] ?: false
             ),
             weather = WeatherState(
                 effectType = enumOrDefault(prefs[Keys.WEATHER_EFFECT], WeatherEffectType.CLEAR_DAY),
@@ -293,6 +295,8 @@ class SkyLayerPreferences(private val context: Context) {
             prefs[Keys.WALLPAPER_SCALE] = 1f
             prefs[Keys.WALLPAPER_OFFSET_X] = 0f
             prefs[Keys.WALLPAPER_OFFSET_Y] = 0f
+            // Picking a photo means wanting to see it
+            prefs[Keys.SKY_BACKGROUND] = false
         }
     }
 
@@ -312,7 +316,8 @@ class SkyLayerPreferences(private val context: Context) {
                 wallpaperVersion = prefs[Keys.WALLPAPER_VERSION] ?: 0L,
                 wallpaperScale = prefs[Keys.WALLPAPER_SCALE] ?: 1f,
                 wallpaperOffsetX = prefs[Keys.WALLPAPER_OFFSET_X] ?: 0f,
-                wallpaperOffsetY = prefs[Keys.WALLPAPER_OFFSET_Y] ?: 0f
+                wallpaperOffsetY = prefs[Keys.WALLPAPER_OFFSET_Y] ?: 0f,
+                skyBackground = prefs[Keys.SKY_BACKGROUND] ?: false
             )
             val updated = transform(current)
             prefs[Keys.DEPTH_ENABLED] = updated.depthEnabled
@@ -324,6 +329,7 @@ class SkyLayerPreferences(private val context: Context) {
             prefs[Keys.WALLPAPER_SCALE] = updated.wallpaperScale.coerceIn(1f, 3.5f)
             prefs[Keys.WALLPAPER_OFFSET_X] = updated.wallpaperOffsetX
             prefs[Keys.WALLPAPER_OFFSET_Y] = updated.wallpaperOffsetY
+            prefs[Keys.SKY_BACKGROUND] = updated.skyBackground
         }
     }
 

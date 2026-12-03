@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +48,7 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -192,7 +195,7 @@ fun StudioScreen(
 
         // Empty canvas prompt OR depth segmentation progress
         AnimatedVisibility(
-            visible = snapshot.config.wallpaperPath == null && !transient.isSegmenting,
+            visible = !snapshot.config.hasBackground && !transient.isSegmenting,
             enter = fadeIn() + scaleIn(),
             exit = fadeOut() + scaleOut(),
             modifier = Modifier
@@ -237,6 +240,15 @@ fun StudioScreen(
                         )
                         Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                         Text(text = stringResource(R.string.studio_empty_cta))
+                    }
+                    TextButton(onClick = { viewModel.setSkyBackground(true) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.WbTwilight,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                        Text(text = stringResource(R.string.studio_sky_cta))
                     }
                 }
             }
@@ -354,7 +366,7 @@ fun StudioScreen(
                             viewModel.resetTuning()
                         }
                     )
-                    if (snapshot.config.wallpaperPath != null) {
+                    if (snapshot.config.showsPhoto) {
                         DropdownMenuItem(
                             text = { Text(text = stringResource(R.string.studio_reset_wallpaper_transform)) },
                             leadingIcon = {
@@ -369,7 +381,8 @@ fun StudioScreen(
                 }
             }
 
-            val depthActive = snapshot.config.depthEnabled && snapshot.config.hasSubjectMask
+            val skyActive = snapshot.config.skyBackground
+            val depthActive = snapshot.config.depthEnabled && snapshot.config.hasSubjectMask && !skyActive
 
             HorizontalFloatingToolbar(
                 expanded = true,
@@ -380,8 +393,24 @@ fun StudioScreen(
                             contentDescription = stringResource(R.string.studio_pick_wallpaper)
                         )
                     }
+                    // Off brings back the photo, if there is one
+                    IconToggleButton(
+                        checked = skyActive,
+                        onCheckedChange = { viewModel.setSkyBackground(it) },
+                        colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = LocalContentColor.current
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WbTwilight,
+                            contentDescription = stringResource(R.string.studio_sky_background)
+                        )
+                    }
                     IconButton(
                         onClick = { viewModel.openSheet(StudioSheet.DEPTH) },
+                        // The sky has no subject to stand in front of the weather
+                        enabled = !skyActive,
                         colors = if (depthActive) {
                             IconButtonDefaults.filledTonalIconButtonColors()
                         } else {

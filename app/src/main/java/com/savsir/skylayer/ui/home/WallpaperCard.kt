@@ -40,7 +40,7 @@ internal fun WallpaperCard(
     onPickWallpaper: () -> Unit,
     onApplyWallpaper: () -> Unit
 ) {
-    val hasWallpaper = uiState.snapshot.config.wallpaperPath != null
+    val hasWallpaper = uiState.snapshot.config.hasBackground
     Surface(
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

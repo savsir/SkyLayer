@@ -358,6 +358,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Draws the sky of the hour instead of the photo; the photo stays stored for switching back. */
+    fun setSkyBackground(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.updateConfig { it.copy(skyBackground = enabled) }
+        }
+    }
+
     fun setSourceMode(mode: EffectSourceMode) {
         viewModelScope.launch {
             container.preferences.updateConfig { it.copy(sourceMode = mode) }

@@ -1,10 +1,15 @@
 package com.savsir.skylayer
 
 import com.savsir.skylayer.domain.model.DaylightPhase
+import com.savsir.skylayer.domain.model.EffectSourceMode
 import com.savsir.skylayer.domain.model.MoonPhase
+import com.savsir.skylayer.domain.model.PreviewDaylightMode
 import com.savsir.skylayer.domain.model.SkyCalendar
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.SkyMoment
+import com.savsir.skylayer.domain.model.SkyPalette
 import com.savsir.skylayer.domain.model.SunPosition
+import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherState
 import org.junit.Assert.assertEquals
@@ -44,6 +49,63 @@ class SkyLightTest {
             val t = sunrise + offset * hour + 7 * minute
             assertEquals(w.isDaylightAt(t), w.daylightPhaseAt(t).isDay)
         }
+    }
+
+    @Test
+    fun `sky moments run through the whole day and agree with day and night`() {
+        val w = weather()
+        assertEquals(SkyMoment.DAWN, w.skyMomentAt(sunrise - 60 * minute))
+        assertEquals(SkyMoment.BLUE_HOUR, w.skyMomentAt(sunrise - 20 * minute))
+        assertEquals(SkyMoment.SUNRISE, w.skyMomentAt(sunrise + 30 * minute))
+        assertEquals(SkyMoment.MORNING, w.skyMomentAt(sunrise + 3 * hour))
+        assertEquals(SkyMoment.NOON, w.skyMomentAt(sunrise + 8 * hour))
+        assertEquals(SkyMoment.AFTERNOON, w.skyMomentAt(sunset - 3 * hour))
+        assertEquals(SkyMoment.GOLDEN_HOUR, w.skyMomentAt(sunset - 40 * minute))
+        assertEquals(SkyMoment.SUNSET, w.skyMomentAt(sunset - 10 * minute))
+        assertEquals(SkyMoment.DUSK, w.skyMomentAt(sunset + 20 * minute))
+        assertEquals(SkyMoment.NIGHT, w.skyMomentAt(sunset + 2 * hour))
+        // Also on very short and very long days: every change is announced, none is skipped
+        for (span in listOf(hour, 8 * hour, 16 * hour, 23 * hour, 24 * hour)) {
+            val day = w.copy(sunsetEpochMillis = sunrise + span)
+            var t = sunrise
+            while (t < sunrise + 24 * hour) {
+                val next = day.nextSkyMomentChangeAt(t)!!
+                assertTrue(next > t)
+                assertEquals(day.skyMomentAt(t), day.skyMomentAt(next - 1))
+                assertEquals(day.isDaylightAt(t), day.skyMomentAt(t).isDay)
+                t = next
+            }
+        }
+        assertNull(WeatherState().nextSkyMomentChangeAt(sunrise))
+        assertEquals(SkyMoment.NIGHT, WeatherState(isDaylight = false).skyMomentAt(sunrise))
+    }
+
+    @Test
+    fun `the sky shows the sun's colors only when it is open`() {
+        assertEquals(SkyPalette.SUNSET, SkyPalette.of(SkyMoment.SUNSET, WeatherEffectType.PARTLY_CLOUDY))
+        assertEquals(SkyPalette.OVERCAST_DAY, SkyPalette.of(SkyMoment.SUNSET, WeatherEffectType.RAIN))
+        assertEquals(SkyPalette.OVERCAST_TWILIGHT, SkyPalette.of(SkyMoment.DUSK, WeatherEffectType.SNOW))
+        assertEquals(SkyPalette.STORM_NIGHT, SkyPalette.of(SkyMoment.DAWN, WeatherEffectType.THUNDERSTORM))
+    }
+
+    @Test
+    fun `the sky palette is only set with the sky background and follows the studio preview`() {
+        val photo = SkyLayerSnapshot(weather = weather(), clockOverrideMillis = sunset - 10 * minute)
+        assertNull(photo.activeSkyPalette)
+        assertNull(photo.studioPreviewSkyPalette)
+        val sky = photo.copy(config = WallpaperConfig(wallpaperPath = "photo.jpg", skyBackground = true))
+        assertFalse(sky.config.showsPhoto)
+        assertEquals(SkyPalette.SUNSET, sky.activeSkyPalette)
+        val forcedNight = sky.copy(
+            config = sky.config.copy(
+                sourceMode = EffectSourceMode.PREVIEW,
+                previewEffectType = WeatherEffectType.PARTLY_CLOUDY,
+                previewDaylightMode = PreviewDaylightMode.NIGHT
+            )
+        )
+        assertEquals(SkyPalette.NIGHT, forcedNight.studioPreviewSkyPalette)
+        // The wallpaper itself never follows the preview
+        assertEquals(SkyPalette.SUNSET, forcedNight.activeSkyPalette)
     }
 
     @Test

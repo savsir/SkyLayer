@@ -313,6 +313,8 @@ internal class EffectClipBaker(
                 cfg.intensity,
                 cfg.depthEnabled,
                 cfg.hasSubjectMask,
+                // The sky background and its colors; null while the photo is drawn
+                snapshot.activeSkyPalette?.let { "${it.name}:${it.colors().contentToString()}" },
                 width,
                 height
             )

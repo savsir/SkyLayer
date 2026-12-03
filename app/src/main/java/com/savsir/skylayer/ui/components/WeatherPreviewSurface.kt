@@ -164,7 +164,7 @@ fun WeatherPreviewSurface(
         }
     }
 
-    val hasWallpaper = snapshot.config.wallpaperPath != null
+    val hasWallpaper = snapshot.config.showsPhoto
 
     Canvas(
         modifier = modifier

@@ -156,6 +156,28 @@ data class WeatherState(
         return nowMillis + SkyClock.untilNextBoundary(elapsedSinceSunrise, daylightSpan)
     }
 
+    /** [SkyMoment] at [nowMillis]; without sunrise/sunset data just noon or night. */
+    fun skyMomentAt(nowMillis: Long = System.currentTimeMillis()): SkyMoment {
+        val sunrise = sunriseEpochMillis
+        val sunset = sunsetEpochMillis
+        if (sunrise != null && sunset != null && sunset > sunrise) {
+            val daylightSpan = (sunset - sunrise).coerceIn(0L, SkyClock.DAY_MS)
+            val elapsedSinceSunrise = ((nowMillis - sunrise) % SkyClock.DAY_MS + SkyClock.DAY_MS) % SkyClock.DAY_MS
+            return SkyMoment.at(elapsedSinceSunrise, daylightSpan)
+        }
+        return if (isDaylight) SkyMoment.NOON else SkyMoment.NIGHT
+    }
+
+    /** When [skyMomentAt] changes next, or null without sunrise/sunset data. */
+    fun nextSkyMomentChangeAt(nowMillis: Long = System.currentTimeMillis()): Long? {
+        val sunrise = sunriseEpochMillis ?: return null
+        val sunset = sunsetEpochMillis ?: return null
+        if (sunset <= sunrise) return null
+        val daylightSpan = (sunset - sunrise).coerceIn(0L, SkyClock.DAY_MS)
+        val elapsedSinceSunrise = ((nowMillis - sunrise) % SkyClock.DAY_MS + SkyClock.DAY_MS) % SkyClock.DAY_MS
+        return nowMillis + SkyMoment.untilNext(elapsedSinceSunrise, daylightSpan)
+    }
+
     /** Where the sun stands at [nowMillis]; midday without sunrise/sunset data. */
     fun sunPositionAt(nowMillis: Long = System.currentTimeMillis()): SunPosition {
         val southern = (latitude ?: 0.0) < 0.0
@@ -225,8 +247,21 @@ data class WallpaperConfig(
     val wallpaperVersion: Long = 0L,
     val wallpaperScale: Float = 1f,
     val wallpaperOffsetX: Float = 0f,
-    val wallpaperOffsetY: Float = 0f
-)
+    val wallpaperOffsetY: Float = 0f,
+    /**
+     * Draw a sky in the colors of the hour ([SkyPalette]) instead of the photo. The photo, its
+     * mask and its framing stay stored, so turning this off brings them back.
+     */
+    val skyBackground: Boolean = false
+) {
+    /** Whether the photo is what is drawn (and can be framed). */
+    val showsPhoto: Boolean
+        get() = wallpaperPath != null && !skyBackground
+
+    /** Whether the user has chosen anything to draw the weather on. */
+    val hasBackground: Boolean
+        get() = wallpaperPath != null || skyBackground
+}
 
 @Serializable
 data class UserSettings(
@@ -289,6 +324,25 @@ data class SkyLayerSnapshot(
                 else -> DaylightPhase.NIGHT
             }
             return phase.under(studioPreviewEffectType)
+        }
+
+    /** Colors of the sky background, or null when the photo is drawn. */
+    val activeSkyPalette: SkyPalette?
+        get() = if (config.skyBackground) SkyPalette.of(weather.skyMomentAt(now), activeEffectType) else null
+
+    /** Like [studioPreviewDaylightPhase]: the live moment unless the preview forces day or night. */
+    val studioPreviewSkyPalette: SkyPalette?
+        get() {
+            if (!config.skyBackground) return null
+            if (config.sourceMode != EffectSourceMode.PREVIEW) return activeSkyPalette
+            val isDay = studioPreviewIsDaylight
+            val live = weather.skyMomentAt(now)
+            val moment = when {
+                config.previewDaylightMode.forcedPhase == null && live.isDay == isDay -> live
+                isDay -> SkyMoment.NOON
+                else -> SkyMoment.NIGHT
+            }
+            return SkyPalette.of(moment, studioPreviewEffectType)
         }
 
     /** The moon of tonight, or null for effects that do not show it (only its look matters). */
