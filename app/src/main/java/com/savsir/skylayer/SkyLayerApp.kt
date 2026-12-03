@@ -33,7 +33,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -106,8 +105,10 @@ class SkyLayerApp : Application() {
 
     /**
      * Redraws the weather widgets whenever a sync (from the app, the wallpaper or the worker, all in
-     * this process) saves new weather or forecast, or the temperature unit changes. The first value
-     * is what the widgets already show.
+     * this process) saves new weather or forecast, or the units change. The first value redraws them
+     * at every process start: an app update resets them to the loading layout, and installing from
+     * Android Studio force-stops the app, which drops the broadcasts WeatherWidgetReceiver would
+     * redraw them on.
      */
     private fun keepWidgetsCurrent() {
         val preferences = container.preferences
@@ -117,7 +118,6 @@ class SkyLayerApp : Application() {
                 preferences.forecastFlow
             ) { current, forecast -> current to forecast }
                 .distinctUntilChanged()
-                .drop(1)
                 .collectLatest {
                     try {
                         WeatherWidget().updateAll(this@SkyLayerApp)
