@@ -652,6 +652,8 @@ class CssWeatherOverlayRenderer(
             drawLightningFlash(canvas, safeW, safeH, t, flicker, lightningAlpha, isDaylight)
         }
         val rainFlashBoost = 1f + 0.8f * flashStrength
+        // Bottom edge of the screen in the coordinates of the swaying (parallax) weather layers
+        val rainGroundY = safeH * 0.5f + (safeH * 0.5f - pxTy) / pxScale
 
         // With depth separation the far tier falls behind the subject, the rest in front of it
         if (rainTotal > 0 && useDepthCutout) {
@@ -665,7 +667,8 @@ class CssWeatherOverlayRenderer(
                 speedScale = profile.rainSpeedScale,
                 slantDeg = profile.rainSlantDeg,
                 alphaScale = profile.rainAlphaScale * effectAlpha * rainFlashBoost,
-                isDaylight = isDaylight
+                isDaylight = isDaylight,
+                groundY = rainGroundY
             )
         }
 
@@ -722,7 +725,8 @@ class CssWeatherOverlayRenderer(
                 speedScale = profile.rainSpeedScale,
                 slantDeg = profile.rainSlantDeg,
                 alphaScale = profile.rainAlphaScale * effectAlpha * rainFlashBoost,
-                isDaylight = isDaylight
+                isDaylight = isDaylight,
+                groundY = rainGroundY
             )
         }
 
@@ -1573,8 +1577,9 @@ class CssWeatherOverlayRenderer(
 
     /**
      * Draws the first [count] drops of [RAIN_DROPS] whose tier is in [tierMask]. Each fall of a
-     * drop picks a fresh lane (and, for near/mid drops, maybe a landing spot in the bottom band
-     * where it ends in a short splash), so the loop never visibly repeats.
+     * drop picks a fresh lane, so the loop never visibly repeats. A near or mid drop whose head
+     * reaches [groundY], the bottom edge of the screen, throws up a small splash there while the
+     * rest of its streak runs out of the screen.
      */
     private fun drawRainParticles(
         canvas: Canvas,
@@ -1586,7 +1591,8 @@ class CssWeatherOverlayRenderer(
         speedScale: Float,
         slantDeg: Float,
         alphaScale: Float,
-        isDaylight: Boolean
+        isDaylight: Boolean,
+        groundY: Float
     ) {
         val needle = if (isDaylight) rainNeedleDayBitmap else rainNeedleNightBitmap
         if (needle == null || needle.isRecycled || count <= 0) return
@@ -1604,7 +1610,6 @@ class CssWeatherOverlayRenderer(
         val speed = speedScale.coerceAtLeast(0.4f)
         // Faster rain leaves longer motion streaks, drizzle shorter ones
         val lengthScale = speed.coerceIn(0.75f, 1.25f)
-        val splashBand = RAIN_SPLASH_BOTTOM - RAIN_SPLASH_TOP
 
         val endIndex = count.coerceAtMost(RAIN_DROPS.size)
         for (i in 0 until endIndex) {
@@ -1622,32 +1627,33 @@ class CssWeatherOverlayRenderer(
             val targetH = drop.lengthDp * density * lengthScale
             val dropAlpha = drop.baseAlpha * alphaScale
 
-            // Progress at which the streak's head reaches its landing spot (> 1 = no landing)
-            var landProgress = 2f
-            if (splash != null && drop.splashChance > 0f && pseudoRand(fallSeed, 409) < drop.splashChance) {
-                val landY = height * (RAIN_SPLASH_TOP + splashBand * pseudoRand(fallSeed, 433))
-                landProgress = (landY - targetH * cosSlant - startY) / travelY
+            if (splash != null && drop.splashChance > 0f) {
+                // Counted from the landing, not from the fall: a splash outlives its streak and is
+                // still fading when the same drop has already started its next fall
+                val landProgress = (groundY - targetH * cosSlant - startY) / travelY
+                val landings = cycles - landProgress
+                val landedFall = floor(landings)
+                val age = (landings - landedFall) * dur
+                val landedSeed = i + landedFall.toInt() * 7919
+                if (age < RAIN_SPLASH_SECONDS && pseudoRand(landedSeed, 409) < drop.splashChance) {
+                    val landX = startBaseX + pseudoRand(landedSeed, 101) * spawnSpanX +
+                        travelX * landProgress - targetH * sinSlant
+                    drawRainSplash(
+                        canvas = canvas,
+                        glow = splash,
+                        x = landX,
+                        groundY = groundY,
+                        k = age / RAIN_SPLASH_SECONDS,
+                        near = drop.tier == RAIN_TIER_NEAR,
+                        lean = -sinSlant,
+                        seed = landedSeed,
+                        alphaScale = dropAlpha,
+                        isDaylight = isDaylight
+                    )
+                }
             }
 
-            if (progress >= landProgress) {
-                // The rest of this fall is the splash: a quick ring that widens and fades
-                val life = ((1f - landProgress) * dur).coerceAtMost(RAIN_SPLASH_SECONDS)
-                val age = (progress - landProgress) * dur
-                if (splash == null || life <= 0f || age >= life) continue
-                val k = age / life
-                val fade = (1f - k) * (1f - k)
-                val alpha = (dropAlpha * fade * 255f).roundToInt().coerceIn(0, 255)
-                if (alpha <= 2) continue
-                val headX = startX + travelX * landProgress - targetH * sinSlant
-                val headY = startY + travelY * landProgress + targetH * cosSlant
-                val halfW = density * (if (drop.tier == RAIN_TIER_NEAR) 7f else 4.5f) * (0.55f + 0.45f * k)
-                drawRect.set(headX - halfW, headY - halfW * 0.75f, headX + halfW, headY + halfW * 0.25f)
-                rainPaint.alpha = alpha
-                canvas.drawBitmap(splash, null, drawRect, rainPaint)
-                continue
-            }
-
-            // Quick fade-in at the top; drops that do not land fade out near the bottom
+            // Quick fade-in at the top; streaks fade out once their head is below the screen
             val env = when {
                 progress < 0.08f -> progress / 0.08f
                 progress > 0.88f -> ((1f - progress) / 0.12f).coerceAtLeast(0f)
@@ -1671,6 +1677,55 @@ class CssWeatherOverlayRenderer(
             canvas.drawBitmap(needle, drawMatrix, rainPaint)
         }
         rainPaint.alpha = 255
+    }
+
+    /**
+     * One splash at [k] (0..1) of its life, seen exactly from the side as if the screen edge were a
+     * ledge: a brief glow where the drop hits and a few droplets on their own arcs. Nothing lies
+     * flat on a ground plane, so it fits a wallpaper of any perspective. [lean] (-1..1) carries the
+     * droplets along with the wind.
+     */
+    private fun drawRainSplash(
+        canvas: Canvas,
+        glow: Bitmap,
+        x: Float,
+        groundY: Float,
+        k: Float,
+        near: Boolean,
+        lean: Float,
+        seed: Int,
+        alphaScale: Float,
+        isDaylight: Boolean
+    ) {
+        val strength = alphaScale * RAIN_SPLASH_ALPHA
+        val size = density * (if (near) 11f else 7.5f) * (0.75f + 0.5f * pseudoRand(seed, 433))
+
+        if (k < RAIN_SPLASH_GLOW_END) {
+            val glowAlpha = (strength * 0.7f * (1f - k / RAIN_SPLASH_GLOW_END) * 255f).roundToInt().coerceIn(0, 255)
+            if (glowAlpha > 2) {
+                drawRect.set(x - size * 0.4f, groundY - size * 0.3f, x + size * 0.4f, groundY)
+                rainPaint.alpha = glowAlpha
+                canvas.drawBitmap(glow, null, drawRect, rainPaint)
+            }
+        }
+
+        val droplets = (if (near) 3 else 2) + (if (pseudoRand(seed, 457) < 0.5f) 1 else 0)
+        for (j in 0 until droplets) {
+            // All droplets share one gravity: a shorter flight is also a lower one
+            val flight = 0.55f + 0.45f * pseudoRand(seed, 461 + j * 31)
+            val f = k / flight
+            if (f >= 1f) continue
+            val alpha = (strength * (1f - f * f) * 255f).roundToInt().coerceIn(0, 255)
+            if (alpha <= 2) continue
+            // Fanned out over both sides, each a little off its even spacing
+            val fan = ((j + pseudoRand(seed, 467 + j * 31)) / droplets) * 2f - 1f
+            val dropletX = x + size * (0.7f * fan + 1.2f * lean) * k
+            val dropletY = groundY - size * flight * flight * 4f * f * (1f - f)
+            val radius = density * (if (near) 0.75f else 0.5f) * (0.7f + 0.6f * pseudoRand(seed, 479 + j * 31))
+            rainPaint.color = if (isDaylight) RAIN_SPLASH_DAY_COLOR else RAIN_SPLASH_NIGHT_COLOR
+            rainPaint.alpha = alpha
+            canvas.drawCircle(dropletX, dropletY, radius, rainPaint)
+        }
     }
 
     /**
@@ -2816,37 +2871,22 @@ class CssWeatherOverlayRenderer(
         return bmp
     }
 
-    /**
-     * Splash of a drop hitting the ground: a flat, open ring with a few droplets thrown up and
-     * outwards. Drawn small (a few dp) and short-lived, with screen blending like the streaks.
-     */
+    /** Soft glow where a drop hits the bottom edge: the upper half of a round, edgeless spot. */
     private fun bakeRainSplashBitmap(isDaylight: Boolean): Bitmap {
         val w = 48
         val h = 24
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val r = if (isDaylight) 236 else 176
-        val g = if (isDaylight) 244 else 192
-        val b = if (isDaylight) 255 else 224
-
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f
-            color = Color.argb(200, r, g, b)
+        val color = if (isDaylight) RAIN_SPLASH_DAY_COLOR else RAIN_SPLASH_NIGHT_COLOR
+        val rgb = color and 0x00FFFFFF
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.5f, h.toFloat(), h.toFloat(),
+                intArrayOf(rgb or (200 shl 24), rgb or (70 shl 24), rgb),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
-        // Only the front half of the ring is bright; the back half is fainter
-        val ringBounds = RectF(4f, h - 10f, w - 4f, h - 2f)
-        c.drawArc(ringBounds, 0f, 180f, false, ringPaint)
-        ringPaint.color = Color.argb(90, r, g, b)
-        c.drawArc(ringBounds, 180f, 180f, false, ringPaint)
-
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, r, g, b) }
-        c.drawCircle(w * 0.5f, 4f, 1.5f, dotPaint)
-        c.drawCircle(w * 0.27f, 8f, 1.2f, dotPaint)
-        c.drawCircle(w * 0.74f, 7f, 1.3f, dotPaint)
-        dotPaint.color = Color.argb(150, r, g, b)
-        c.drawCircle(w * 0.12f, 12f, 1.0f, dotPaint)
-        c.drawCircle(w * 0.88f, 11.5f, 1.0f, dotPaint)
+        Canvas(bmp).drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         return bmp
     }
 
@@ -3250,11 +3290,14 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_MASK_FAR = 1 shl RAIN_TIER_FAR
         private const val RAIN_MASK_FRONT = (1 shl RAIN_TIER_MID) or (1 shl RAIN_TIER_NEAR)
         private const val RAIN_MASK_ALL = RAIN_MASK_FAR or RAIN_MASK_FRONT
-        /** Lifetime of a splash ring in the bottom band. */
-        private const val RAIN_SPLASH_SECONDS = 0.14f
-        /** Splashes land between these fractions of the screen height. */
-        private const val RAIN_SPLASH_TOP = 0.84f
-        private const val RAIN_SPLASH_BOTTOM = 0.99f
+        /** Lifetime of a splash at the bottom edge; shorter than any fall. */
+        private const val RAIN_SPLASH_SECONDS = 0.32f
+        /** Fraction of that life in which the glow of the impact fades. */
+        private const val RAIN_SPLASH_GLOW_END = 0.35f
+        /** Splash brightness relative to the streak that caused it. */
+        private const val RAIN_SPLASH_ALPHA = 1.25f
+        private val RAIN_SPLASH_DAY_COLOR = Color.rgb(236, 244, 255)
+        private val RAIN_SPLASH_NIGHT_COLOR = Color.rgb(176, 192, 224)
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
 
@@ -3492,7 +3535,7 @@ class CssWeatherOverlayRenderer(
             val widthDp: Float,
             val lengthDp: Float,
             val baseAlpha: Float,
-            /** Chance per fall to end in a splash in the bottom band instead of leaving the screen. */
+            /** Chance per fall to throw up a splash at the bottom edge of the screen. */
             val splashChance: Float
         )
 
@@ -3605,7 +3648,7 @@ class CssWeatherOverlayRenderer(
             val r4 = pseudoRand(idx, 181)
             val r5 = pseudoRand(idx, 199)
             when (tier) {
-                // Long, faint motion-blur streaks; the drops on the glass carry the splash of rain
+                // Long, faint motion-blur streaks
                 RAIN_TIER_NEAR -> RainDropSpec(
                     tier = tier,
                     phase = r2,
@@ -3613,7 +3656,7 @@ class CssWeatherOverlayRenderer(
                     widthDp = 1.2f + r4 * 0.4f,
                     lengthDp = 90f + r3 * 70f,
                     baseAlpha = 0.42f + r5 * 0.28f,
-                    splashChance = 0f
+                    splashChance = 1f
                 )
                 RAIN_TIER_MID -> RainDropSpec(
                     tier = tier,
@@ -3622,7 +3665,7 @@ class CssWeatherOverlayRenderer(
                     widthDp = 0.9f + r4 * 0.3f,
                     lengthDp = 55f + r3 * 45f,
                     baseAlpha = 0.28f + r5 * 0.22f,
-                    splashChance = 0f
+                    splashChance = 0.7f
                 )
                 else -> RainDropSpec(
                     tier = tier,
@@ -3632,6 +3675,7 @@ class CssWeatherOverlayRenderer(
                     lengthDp = 30f + r3 * 25f,
                     // A few far drops catch the light much more than the rest
                     baseAlpha = if (r5 > 0.9f) 0.40f else 0.14f + r5 * 0.16f,
+                    // Too far away to hit the edge of the screen
                     splashChance = 0f
                 )
             }
