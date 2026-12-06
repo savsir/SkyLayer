@@ -16,6 +16,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.savsir.skylayer.domain.model.AlertThresholds
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.domain.model.EffectSourceMode
@@ -32,6 +33,7 @@ import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WallpaperConfig
+import com.savsir.skylayer.domain.model.WeatherAlertEvaluator
 import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
@@ -124,12 +126,20 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_DUST_UG = doublePreferencesKey("weather_dust_ug")
         val WEATHER_DUST_LEVEL = intPreferencesKey("weather_dust_level")
         val WEATHER_HEAT_LEVEL = intPreferencesKey("weather_heat_level")
+        val WEATHER_FEELS_LIKE_C = doublePreferencesKey("weather_feels_like_c")
+        val WEATHER_HUMIDITY = intPreferencesKey("weather_humidity")
+        val WEATHER_PRESSURE_HPA = doublePreferencesKey("weather_pressure_hpa")
+        val WEATHER_WIND_GUSTS_KMH = doublePreferencesKey("weather_wind_gusts_kmh")
+        val WEATHER_DEW_POINT_C = doublePreferencesKey("weather_dew_point_c")
+        val WEATHER_VISIBILITY_M = doublePreferencesKey("weather_visibility_m")
         /** [WeatherForecast] as JSON, for the home screen widgets. */
         val WEATHER_FORECAST_JSON = stringPreferencesKey("weather_forecast_json")
         /** [SavedPlace] list as JSON, in page order. */
         val SAVED_PLACES_JSON = stringPreferencesKey("saved_places_json")
         /** [PlaceWeather] by [SavedPlace.id] as JSON; never read by the wallpaper or the widgets. */
         val PLACE_WEATHER_JSON = stringPreferencesKey("place_weather_json")
+        /** Per-widget [SavedPlace.id] bindings by appWidgetId, as JSON. */
+        val WIDGET_PLACES_JSON = stringPreferencesKey("widget_places_json")
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
@@ -148,6 +158,10 @@ class SkyLayerPreferences(private val context: Context) {
         val ENABLED_ALERTS = stringSetPreferencesKey("enabled_alerts")
         /** Minutes since midnight of the daily summary; missing when it is off. */
         val DAILY_SUMMARY_MINUTES = intPreferencesKey("daily_summary_minutes")
+        val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        val QUIET_START_MINUTES = intPreferencesKey("quiet_start_minutes")
+        val QUIET_END_MINUTES = intPreferencesKey("quiet_end_minutes")
+        val ALERT_THRESHOLDS_JSON = stringPreferencesKey("alert_thresholds_json")
         /** When each [WeatherAlertType] was last sent, as a JSON map of type name to epoch millis. */
         val ALERT_LAST_SENT_JSON = stringPreferencesKey("alert_last_sent_json")
         val WAS_LIVE_WALLPAPER_ACTIVE = booleanPreferencesKey("was_live_wallpaper_active")
@@ -198,28 +212,15 @@ class SkyLayerPreferences(private val context: Context) {
                 frostLevel = prefs[Keys.WEATHER_FROST_LEVEL],
                 dustMicrograms = prefs[Keys.WEATHER_DUST_UG],
                 dustLevel = prefs[Keys.WEATHER_DUST_LEVEL],
-                heatLevel = prefs[Keys.WEATHER_HEAT_LEVEL]
+                heatLevel = prefs[Keys.WEATHER_HEAT_LEVEL],
+                apparentTemperatureCelsius = prefs[Keys.WEATHER_FEELS_LIKE_C],
+                relativeHumidityPercent = prefs[Keys.WEATHER_HUMIDITY],
+                pressureHpa = prefs[Keys.WEATHER_PRESSURE_HPA],
+                windGustsKmh = prefs[Keys.WEATHER_WIND_GUSTS_KMH],
+                dewPointCelsius = prefs[Keys.WEATHER_DEW_POINT_C],
+                visibilityMeters = prefs[Keys.WEATHER_VISIBILITY_M]
             ),
-            settings = UserSettings(
-                language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
-                providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
-                openWeatherApiKey = prefs[Keys.OWM_API_KEY] ?: "",
-                locationMode = enumOrDefault(prefs[Keys.LOCATION_MODE], LocationMode.GPS),
-                manualCityName = prefs[Keys.MANUAL_CITY_NAME] ?: "",
-                manualLatitude = prefs[Keys.MANUAL_LAT],
-                manualLongitude = prefs[Keys.MANUAL_LON],
-                syncInterval = SyncInterval.entries.firstOrNull {
-                    it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
-                } ?: SyncInterval.ONE_HOUR,
-                temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
-                windSpeedUnit = enumOrDefault(prefs[Keys.WIND_SPEED_UNIT], WindSpeedUnit.KMH),
-                pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
-                precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
-                effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
-                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
-                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS]),
-                dailySummaryMinutes = prefs[Keys.DAILY_SUMMARY_MINUTES]?.takeIf { it in 0 until 24 * 60 }
-            )
+            settings = readUserSettings(prefs)
         )
     }
 
@@ -249,13 +250,51 @@ class SkyLayerPreferences(private val context: Context) {
         .distinctUntilChanged()
         .map { raw -> decodePlaceWeather(raw) }
 
-    /** Changes the saved places and, in the same write, drops the weather of removed ones. */
+    /** Per-widget [SavedPlace.id] bindings by appWidgetId; missing ids follow current location. */
+    val widgetPlacesFlow: Flow<Map<Int, String>> = safeData
+        .map { prefs -> prefs[Keys.WIDGET_PLACES_JSON] }
+        .distinctUntilChanged()
+        .map { raw -> decodeWidgetPlaces(raw) }
+
+    suspend fun setWidgetPlace(appWidgetId: Int, placeId: String?) {
+        safeEdit { prefs ->
+            val current = decodeWidgetPlaces(prefs[Keys.WIDGET_PLACES_JSON]).toMutableMap()
+            if (placeId == null) {
+                current.remove(appWidgetId)
+            } else {
+                current[appWidgetId] = placeId
+            }
+            prefs[Keys.WIDGET_PLACES_JSON] = forecastJson.encodeToString(widgetPlacesSerializer, current)
+        }
+    }
+
+    suspend fun removeWidgetPlaces(appWidgetIds: IntArray) {
+        if (appWidgetIds.isEmpty()) return
+        safeEdit { prefs ->
+            val current = decodeWidgetPlaces(prefs[Keys.WIDGET_PLACES_JSON]).toMutableMap()
+            var changed = false
+            for (id in appWidgetIds) {
+                if (current.remove(id) != null) changed = true
+            }
+            if (changed) {
+                prefs[Keys.WIDGET_PLACES_JSON] = forecastJson.encodeToString(widgetPlacesSerializer, current)
+            }
+        }
+    }
+
+    /** Changes the saved places and, in the same write, drops the weather and widget bindings of removed ones. */
     suspend fun updateSavedPlaces(transform: (List<SavedPlace>) -> List<SavedPlace>) {
         safeEdit { prefs ->
             val updated = transform(decodePlaces(prefs[Keys.SAVED_PLACES_JSON]))
             prefs[Keys.SAVED_PLACES_JSON] = forecastJson.encodeToString(placesSerializer, updated)
             val cache = SavedPlaces.pruneCache(decodePlaceWeather(prefs[Keys.PLACE_WEATHER_JSON]), updated)
             prefs[Keys.PLACE_WEATHER_JSON] = forecastJson.encodeToString(placeWeatherSerializer, cache)
+            val validIds = updated.mapTo(HashSet()) { it.id }
+            val widgetPlaces = decodeWidgetPlaces(prefs[Keys.WIDGET_PLACES_JSON])
+            if (widgetPlaces.values.any { it !in validIds }) {
+                val prunedWidgets = widgetPlaces.filterValues { it in validIds }
+                prefs[Keys.WIDGET_PLACES_JSON] = forecastJson.encodeToString(widgetPlacesSerializer, prunedWidgets)
+            }
         }
     }
 
@@ -365,31 +404,18 @@ class SkyLayerPreferences(private val context: Context) {
             prefs.putOrRemove(Keys.WEATHER_DUST_UG, weather.dustMicrograms)
             prefs.putOrRemove(Keys.WEATHER_DUST_LEVEL, weather.dustLevel)
             prefs.putOrRemove(Keys.WEATHER_HEAT_LEVEL, weather.heatLevel)
+            prefs.putOrRemove(Keys.WEATHER_FEELS_LIKE_C, weather.apparentTemperatureCelsius)
+            prefs.putOrRemove(Keys.WEATHER_HUMIDITY, weather.relativeHumidityPercent)
+            prefs.putOrRemove(Keys.WEATHER_PRESSURE_HPA, weather.pressureHpa)
+            prefs.putOrRemove(Keys.WEATHER_WIND_GUSTS_KMH, weather.windGustsKmh)
+            prefs.putOrRemove(Keys.WEATHER_DEW_POINT_C, weather.dewPointCelsius)
+            prefs.putOrRemove(Keys.WEATHER_VISIBILITY_M, weather.visibilityMeters)
         }
     }
 
     suspend fun updateSettings(transform: (UserSettings) -> UserSettings) {
         safeEdit { prefs ->
-            val current = UserSettings(
-                language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
-                providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
-                openWeatherApiKey = prefs[Keys.OWM_API_KEY] ?: "",
-                locationMode = enumOrDefault(prefs[Keys.LOCATION_MODE], LocationMode.GPS),
-                manualCityName = prefs[Keys.MANUAL_CITY_NAME] ?: "",
-                manualLatitude = prefs[Keys.MANUAL_LAT],
-                manualLongitude = prefs[Keys.MANUAL_LON],
-                syncInterval = SyncInterval.entries.firstOrNull {
-                    it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
-                } ?: SyncInterval.ONE_HOUR,
-                temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
-                windSpeedUnit = enumOrDefault(prefs[Keys.WIND_SPEED_UNIT], WindSpeedUnit.KMH),
-                pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
-                precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
-                effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
-                replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
-                enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS]),
-                dailySummaryMinutes = prefs[Keys.DAILY_SUMMARY_MINUTES]?.takeIf { it in 0 until 24 * 60 }
-            )
+            val current = readUserSettings(prefs)
             val updated = transform(current)
             prefs[Keys.LANGUAGE] = updated.language.name
             prefs[Keys.PROVIDER_TYPE] = updated.providerType.name
@@ -420,6 +446,11 @@ class SkyLayerPreferences(private val context: Context) {
             } else {
                 prefs.remove(Keys.DAILY_SUMMARY_MINUTES)
             }
+            prefs[Keys.QUIET_HOURS_ENABLED] = updated.quietHoursEnabled
+            prefs[Keys.QUIET_START_MINUTES] = updated.quietStartMinutes.coerceIn(0, 24 * 60 - 1)
+            prefs[Keys.QUIET_END_MINUTES] = updated.quietEndMinutes.coerceIn(0, 24 * 60 - 1)
+            prefs[Keys.ALERT_THRESHOLDS_JSON] =
+                forecastJson.encodeToString(AlertThresholds.serializer(), updated.alertThresholds)
         }
     }
 
@@ -484,8 +515,43 @@ class SkyLayerPreferences(private val context: Context) {
 
     private val placesSerializer = ListSerializer(SavedPlace.serializer())
     private val placeWeatherSerializer = MapSerializer(String.serializer(), PlaceWeather.serializer())
+    private val widgetPlacesSerializer = MapSerializer(Int.serializer(), String.serializer())
 
     private val alertLastSentSerializer = MapSerializer(String.serializer(), Long.serializer())
+
+    private fun readUserSettings(prefs: Preferences): UserSettings = UserSettings(
+        language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
+        providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
+        openWeatherApiKey = prefs[Keys.OWM_API_KEY] ?: "",
+        locationMode = enumOrDefault(prefs[Keys.LOCATION_MODE], LocationMode.GPS),
+        manualCityName = prefs[Keys.MANUAL_CITY_NAME] ?: "",
+        manualLatitude = prefs[Keys.MANUAL_LAT],
+        manualLongitude = prefs[Keys.MANUAL_LON],
+        syncInterval = SyncInterval.entries.firstOrNull {
+            it.minutes == prefs[Keys.SYNC_INTERVAL_MINUTES]
+        } ?: SyncInterval.ONE_HOUR,
+        temperatureUnit = enumOrDefault(prefs[Keys.TEMPERATURE_UNIT], TemperatureUnit.CELSIUS),
+        windSpeedUnit = enumOrDefault(prefs[Keys.WIND_SPEED_UNIT], WindSpeedUnit.KMH),
+        pressureUnit = enumOrDefault(prefs[Keys.PRESSURE_UNIT], PressureUnit.HPA),
+        precipitationUnit = enumOrDefault(prefs[Keys.PRECIPITATION_UNIT], PrecipitationUnit.MM),
+        effectDuration = EffectDuration.fromSeconds(prefs[Keys.EFFECT_DURATION_SECONDS]),
+        replayOnHomeReturn = prefs[Keys.REPLAY_ON_HOME_RETURN] ?: false,
+        enabledAlerts = decodeAlertTypes(prefs[Keys.ENABLED_ALERTS]),
+        dailySummaryMinutes = prefs[Keys.DAILY_SUMMARY_MINUTES]?.takeIf { it in 0 until 24 * 60 },
+        quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: true,
+        quietStartMinutes = prefs[Keys.QUIET_START_MINUTES]?.takeIf { it in 0 until 24 * 60 }
+            ?: (WeatherAlertEvaluator.QUIET_START_HOUR * 60),
+        quietEndMinutes = prefs[Keys.QUIET_END_MINUTES]?.takeIf { it in 0 until 24 * 60 }
+            ?: (WeatherAlertEvaluator.QUIET_END_HOUR * 60),
+        alertThresholds = decodeAlertThresholds(prefs[Keys.ALERT_THRESHOLDS_JSON])
+    )
+
+    private fun decodeAlertThresholds(raw: String?): AlertThresholds =
+        raw?.let { runCatching { forecastJson.decodeFromString(AlertThresholds.serializer(), it) }.getOrNull() }
+            ?: AlertThresholds()
+
+    private fun decodeWidgetPlaces(raw: String?): Map<Int, String> =
+        raw?.let { runCatching { forecastJson.decodeFromString(widgetPlacesSerializer, it) }.getOrNull() }.orEmpty()
 
     private fun decodeAlertLastSent(raw: String?): Map<String, Long> =
         raw?.let { runCatching { forecastJson.decodeFromString(alertLastSentSerializer, it) }.getOrNull() }.orEmpty()

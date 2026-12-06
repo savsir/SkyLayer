@@ -18,7 +18,11 @@ data class WeatherForecast(
 ) {
     /** The day [nowMillis] falls in at the forecast place, or null when the forecast has no such day. */
     fun dayAt(nowMillis: Long): DailyForecast? =
-        daily.firstOrNull { nowMillis >= it.startMillis && nowMillis < it.startMillis + DAY_MS }
+        daily.indices.firstOrNull { i ->
+            val start = daily[i].startMillis
+            val nextStart = daily.getOrNull(i + 1)?.startMillis ?: (start + DAY_MS)
+            nowMillis >= start && nowMillis < nextStart
+        }?.let { daily[it] }
 
     /** Up to [count] days from the one [nowMillis] is in. */
     fun daysFrom(nowMillis: Long, count: Int): List<DailyForecast> =
@@ -56,7 +60,11 @@ data class HourlyForecast(
     /** Sea-level pressure in hPa; null when not given. */
     val pressureHpa: Double? = null,
     /** Rain and snow water equivalent in this hour, in mm; null when not given. */
-    val precipitationMm: Double? = null
+    val precipitationMm: Double? = null,
+    val windSpeedKmh: Double? = null,
+    val windGustsKmh: Double? = null,
+    val dewPointCelsius: Double? = null,
+    val visibilityMeters: Double? = null
 )
 
 @Serializable
@@ -70,5 +78,10 @@ data class DailyForecast(
     /** Highest hourly chance of rain or snow in the day, 0–100; null when not given. */
     val precipitationProbabilityMax: Int? = null,
     /** Total rain and snow water equivalent over the day, in mm; null when not given. */
-    val precipitationSumMm: Double? = null
+    val precipitationSumMm: Double? = null,
+    val sunriseMillis: Long? = null,
+    val sunsetMillis: Long? = null,
+    val uvIndexMax: Double? = null,
+    val windSpeedMaxKmh: Double? = null,
+    val precipitationHours: Double? = null
 )

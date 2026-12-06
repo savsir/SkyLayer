@@ -107,7 +107,13 @@ data class WeatherState(
     /** Sticky dust haze level ([WeatherLevels.dustLevel]). */
     val dustLevel: Int? = null,
     /** Sticky heat shimmer level ([WeatherLevels.heatLevel]). */
-    val heatLevel: Int? = null
+    val heatLevel: Int? = null,
+    val apparentTemperatureCelsius: Double? = null,
+    val relativeHumidityPercent: Int? = null,
+    val pressureHpa: Double? = null,
+    val windGustsKmh: Double? = null,
+    val dewPointCelsius: Double? = null,
+    val visibilityMeters: Double? = null
 ) {
     /** Within the hour after rain stopped: a few drops are left drying on the glass. */
     fun isAfterRainAt(nowMillis: Long = System.currentTimeMillis()): Boolean {
@@ -282,7 +288,11 @@ data class UserSettings(
     /** Alerts the background sync may send for the current location (see [WeatherAlertEvaluator]). */
     val enabledAlerts: Set<WeatherAlertType> = emptySet(),
     /** Time of day (minutes since midnight) of the morning summary; null when it is off. */
-    val dailySummaryMinutes: Int? = null
+    val dailySummaryMinutes: Int? = null,
+    val quietHoursEnabled: Boolean = true,
+    val quietStartMinutes: Int = WeatherAlertEvaluator.QUIET_START_HOUR * 60,
+    val quietEndMinutes: Int = WeatherAlertEvaluator.QUIET_END_HOUR * 60,
+    val alertThresholds: AlertThresholds = AlertThresholds()
 )
 
 @Serializable

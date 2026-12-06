@@ -93,13 +93,8 @@ class WeatherRepository(
         val lon = target.longitude
         val nameHint = target.knownName.orEmpty()
 
-        val primaryProvider: WeatherProvider = when (settings.providerType) {
-            WeatherProviderType.OPEN_WEATHER_MAP -> openWeatherProvider
-            WeatherProviderType.OPEN_METEO -> openMeteoProvider
-        }
-
-        // The city name, air quality and forecast are fetched together with the current weather
-        // instead of one after another; the refresh then takes as long as the slowest of them
+        // The city name, air quality and weather/forecast are fetched together instead of one after
+        // another; the refresh then takes as long as the slowest of them
         return coroutineScope {
             val cityName = async {
                 target.knownName ?: locationTracker.resolveCityName(lat, lon)
@@ -107,19 +102,51 @@ class WeatherRepository(
             }
             // Optional: a failed air quality request only means no dust haze and no AQI card, never a failed sync
             val airRequest = async { optional { openMeteoProvider.fetchAirQuality(lat, lon) } }
+
+            if (settings.providerType == WeatherProviderType.OPEN_METEO) {
+                val bundleResult = runCatching {
+                    openMeteoProvider.fetchWeatherBundle(lat, lon, nameHint)
+                }
+                (bundleResult.exceptionOrNull() as? CancellationException)?.let { throw it }
+                if (bundleResult.isFailure) {
+                    cityName.cancel()
+                    airRequest.cancel()
+                    return@coroutineScope Result.failure<WeatherRefresh>(bundleResult.exceptionOrNull()!!)
+                }
+
+                val bundle = bundleResult.getOrThrow()
+                val air = airRequest.await()
+                val name = cityName.await()
+                preferences.saveForecast(bundle.forecast.copy(airQuality = air))
+
+                val state = WeatherLevels.settle(
+                    fresh = bundle.weather.copy(
+                        dustMicrograms = air?.dust,
+                        locationName = bundle.weather.locationName.ifBlank { name }
+                    ),
+                    previous = snapshot.weather
+                )
+                preferences.saveWeatherState(state)
+                return@coroutineScope Result.success(WeatherRefresh(state = state, apiKeyRejected = false))
+            }
+
             // Optional as well: without a forecast the widgets only show the current weather
             val forecastRequest = async { optional { openMeteoProvider.fetchForecast(lat, lon) } }
 
             var apiKeyRejected = false
+            var fallbackForecast: WeatherForecast? = null
             val fetched = runCatching {
-                primaryProvider.fetchCurrentWeather(lat, lon, nameHint)
+                openWeatherProvider.fetchCurrentWeather(lat, lon, nameHint)
             }.recoverCatching { primaryError ->
                 if (primaryError is CancellationException) throw primaryError
-                if (primaryProvider.providerType == WeatherProviderType.OPEN_WEATHER_MAP) {
-                    apiKeyRejected = primaryError is InvalidApiKeyException
-                    openMeteoProvider.fetchCurrentWeather(lat, lon, nameHint)
+                apiKeyRejected = primaryError is InvalidApiKeyException
+                val existingForecast = forecastRequest.await()
+                if (existingForecast == null) {
+                    val bundle = openMeteoProvider.fetchWeatherBundle(lat, lon, nameHint)
+                    fallbackForecast = bundle.forecast
+                    bundle.weather
                 } else {
-                    throw primaryError
+                    openMeteoProvider.fetchCurrentWeather(lat, lon, nameHint)
                 }
             }
             // runCatching also catches cancellation; it must not turn into a "weather error"
@@ -133,7 +160,7 @@ class WeatherRepository(
             }
 
             val air = airRequest.await()
-            val forecast = forecastRequest.await()
+            val forecast = fallbackForecast ?: forecastRequest.await()
             val name = cityName.await()
             forecast?.copy(airQuality = air)?.let { preferences.saveForecast(it) }
 
@@ -156,38 +183,36 @@ class WeatherRepository(
      * Fetches the weather of a saved place from Open-Meteo and stores it in the places cache only.
      * Never touches the wallpaper's weather or the widget forecast.
      *
-     * Fails when the current weather cannot be fetched; air quality and forecast are optional.
+     * Fails when the weather bundle cannot be fetched; air quality is optional.
      * Cancellation is rethrown, never reported as a failure.
      */
     suspend fun refreshPlace(place: SavedPlace): Result<PlaceWeather> {
-        val (fetched, air, forecast) = coroutineScope {
+        val (fetched, air) = coroutineScope {
             val airRequest = async { optional { openMeteoProvider.fetchAirQuality(place.latitude, place.longitude) } }
-            val forecastRequest = async { optional { openMeteoProvider.fetchForecast(place.latitude, place.longitude) } }
-            val current = runCatching {
-                openMeteoProvider.fetchCurrentWeather(place.latitude, place.longitude, place.name)
+            val bundleResult = runCatching {
+                openMeteoProvider.fetchWeatherBundle(place.latitude, place.longitude, place.name)
             }
-            (current.exceptionOrNull() as? CancellationException)?.let { throw it }
-            if (current.isFailure) {
+            (bundleResult.exceptionOrNull() as? CancellationException)?.let { throw it }
+            if (bundleResult.isFailure) {
                 airRequest.cancel()
-                forecastRequest.cancel()
-                Triple(current, null, null)
+                bundleResult to null
             } else {
-                Triple(current, airRequest.await(), forecastRequest.await())
+                bundleResult to airRequest.await()
             }
         }
-        val state = fetched.getOrElse { return Result.failure(it) }
+        val bundle = fetched.getOrElse { return Result.failure(it) }
 
         // Only the next PLACE_HOURS_KEPT hours are stored, to keep the one Preferences string small
         val now = System.currentTimeMillis()
-        val trimmed = forecast?.copy(
-            hourly = forecast.hourly.filter {
+        val trimmed = bundle.forecast.copy(
+            hourly = bundle.forecast.hourly.filter {
                 it.timeMillis + WeatherForecast.HOUR_MS > now &&
                     it.timeMillis < now + PLACE_HOURS_KEPT * WeatherForecast.HOUR_MS
             },
             airQuality = air
         )
         val value = PlaceWeather(
-            weather = state.copy(dustMicrograms = air?.dust),
+            weather = bundle.weather.copy(dustMicrograms = air?.dust),
             forecast = trimmed
         )
         preferences.savePlaceWeather(place.id, value)

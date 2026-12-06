@@ -70,7 +70,12 @@ class OpenWeatherProvider(
             updatedAtMillis = System.currentTimeMillis(),
             providerType = WeatherProviderType.OPEN_WEATHER_MAP,
             windDirectionDegrees = response.wind?.deg,
-            precipitationLevel = WeatherCodeMapper.precipitationLevelFromOpenWeatherId(conditionId)
+            precipitationLevel = WeatherCodeMapper.precipitationLevelFromOpenWeatherId(conditionId),
+            apparentTemperatureCelsius = response.main.feelsLike?.takeIf { it.isFinite() },
+            relativeHumidityPercent = response.main.humidity?.coerceIn(0, 100),
+            pressureHpa = response.main.pressure?.takeIf { it.isFinite() && it > 0.0 },
+            windGustsKmh = response.wind?.gust?.takeIf { it.isFinite() && it >= 0.0 }?.times(3.6),
+            visibilityMeters = response.visibility?.takeIf { it.isFinite() && it >= 0.0 }
         )
     }
 
@@ -82,6 +87,7 @@ class OpenWeatherProvider(
         val clouds: CloudsDto? = null,
         val dt: Long = 0L,
         val sys: SysDto? = null,
+        val visibility: Double? = null,
         val name: String = ""
     )
 
@@ -92,13 +98,17 @@ class OpenWeatherProvider(
 
     @Serializable
     internal data class MainDto(
-        val temp: Double
+        val temp: Double,
+        @SerialName("feels_like") val feelsLike: Double? = null,
+        val humidity: Int? = null,
+        val pressure: Double? = null
     )
 
     @Serializable
     internal data class WindDto(
         val speed: Double = 0.0,
-        val deg: Double? = null
+        val deg: Double? = null,
+        val gust: Double? = null
     )
 
     @Serializable

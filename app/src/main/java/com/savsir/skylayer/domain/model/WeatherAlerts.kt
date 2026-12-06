@@ -1,16 +1,28 @@
 package com.savsir.skylayer.domain.model
 
+import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.roundToInt
 
-enum class WeatherAlertType { RAIN_SOON, FROST, HEAT, HIGH_UV, POOR_AIR }
+enum class WeatherAlertType { RAIN_SOON, FROST, HEAT, HIGH_UV, POOR_AIR, STRONG_WIND }
+
+@Serializable
+data class AlertThresholds(
+    val rainProbabilityMin: Int = WeatherAlertEvaluator.RAIN_PROBABILITY_MIN,
+    val frostMaxCelsius: Double = WeatherAlertEvaluator.FROST_MAX_CELSIUS,
+    val heatMinCelsius: Double = WeatherAlertEvaluator.HEAT_MIN_CELSIUS,
+    val highUvMin: Double = WeatherAlertEvaluator.HIGH_UV_MIN,
+    val poorAirAbove: Int = WeatherAlertEvaluator.POOR_AIR_ABOVE,
+    val strongWindMinKmh: Double = WeatherAlertEvaluator.STRONG_WIND_MIN_KMH
+)
 
 /**
  * One alert to send.
  *
- * @param value by type: chance of rain in percent, °C (rounded), UV index (rounded) or European AQI.
+ * @param value by type: chance of rain in percent, °C (rounded), UV index (rounded), European AQI, or wind km/h (rounded).
  * @param atMillis the hour the event is expected (now for air quality).
  */
 data class WeatherAlert(val type: WeatherAlertType, val value: Int, val atMillis: Long)
@@ -35,6 +47,7 @@ object WeatherAlertEvaluator {
     const val HIGH_UV_MIN = 8.0
     /** European AQI above this counts as poor air. */
     const val POOR_AIR_ABOVE = 80
+    const val STRONG_WIND_MIN_KMH = 50.0
 
     private val PRECIPITATING = setOf(
         WeatherEffectType.DRIZZLE,
@@ -46,17 +59,35 @@ object WeatherAlertEvaluator {
         WeatherEffectType.HAIL
     )
 
+    fun isQuietMinute(minuteOfDay: Int, startMinutes: Int, endMinutes: Int): Boolean {
+        if (startMinutes == endMinutes) return false
+        return if (startMinutes < endMinutes) {
+            minuteOfDay in startMinutes until endMinutes
+        } else {
+            minuteOfDay >= startMinutes || minuteOfDay < endMinutes
+        }
+    }
+
     fun evaluate(
         weather: WeatherState,
         forecast: WeatherForecast,
         enabled: Set<WeatherAlertType>,
         lastSent: Map<WeatherAlertType, Long>,
-        nowMillis: Long
+        nowMillis: Long,
+        quietHoursEnabled: Boolean = true,
+        quietStartMinutes: Int = QUIET_START_HOUR * 60,
+        quietEndMinutes: Int = QUIET_END_HOUR * 60,
+        thresholds: AlertThresholds = AlertThresholds(),
+        quietZone: ZoneId = ZoneId.systemDefault()
     ): List<WeatherAlert> {
         if (enabled.isEmpty()) return emptyList()
         val offset = ZoneOffset.ofTotalSeconds(forecast.utcOffsetSeconds)
-        val localHour = Instant.ofEpochMilli(nowMillis).atOffset(offset).hour
-        if (localHour >= QUIET_START_HOUR || localHour < QUIET_END_HOUR) return emptyList()
+        if (quietHoursEnabled) {
+            // Quiet hours follow the user's phone clock, not a distant manual city's time zone
+            val local = Instant.ofEpochMilli(nowMillis).atZone(quietZone)
+            val minuteOfDay = local.hour * 60 + local.minute
+            if (isQuietMinute(minuteOfDay, quietStartMinutes, quietEndMinutes)) return emptyList()
+        }
 
         val today = localDate(nowMillis, offset)
         val alerts = mutableListOf<WeatherAlert>()
@@ -70,7 +101,7 @@ object WeatherAlertEvaluator {
             val cooledDown = last == null || nowMillis - last >= RAIN_COOLDOWN_MS
             if (cooledDown) {
                 forecast.hoursWithin(nowMillis, RAIN_WINDOW_MS)
-                    .firstOrNull { (it.precipitationProbability ?: 0) >= RAIN_PROBABILITY_MIN }
+                    .firstOrNull { (it.precipitationProbability ?: 0) >= thresholds.rainProbabilityMin }
                     ?.let { hour ->
                         alerts += WeatherAlert(
                             WeatherAlertType.RAIN_SOON,
@@ -85,28 +116,38 @@ object WeatherAlertEvaluator {
 
         if (WeatherAlertType.FROST in enabled && !sentToday(WeatherAlertType.FROST)) {
             nextHours.minByOrNull { it.temperatureCelsius }
-                ?.takeIf { it.temperatureCelsius <= FROST_MAX_CELSIUS }
+                ?.takeIf { it.temperatureCelsius <= thresholds.frostMaxCelsius }
                 ?.let { alerts += WeatherAlert(WeatherAlertType.FROST, it.temperatureCelsius.roundToInt(), it.timeMillis) }
         }
 
         if (WeatherAlertType.HEAT in enabled && !sentToday(WeatherAlertType.HEAT)) {
             nextHours.maxByOrNull { it.temperatureCelsius }
-                ?.takeIf { it.temperatureCelsius >= HEAT_MIN_CELSIUS }
+                ?.takeIf { it.temperatureCelsius >= thresholds.heatMinCelsius }
                 ?.let { alerts += WeatherAlert(WeatherAlertType.HEAT, it.temperatureCelsius.roundToInt(), it.timeMillis) }
         }
 
         if (WeatherAlertType.HIGH_UV in enabled && !sentToday(WeatherAlertType.HIGH_UV)) {
             nextHours.filter { it.uvIndex != null }
                 .maxByOrNull { it.uvIndex ?: 0.0 }
-                ?.takeIf { (it.uvIndex ?: 0.0) >= HIGH_UV_MIN }
+                ?.takeIf { (it.uvIndex ?: 0.0) >= thresholds.highUvMin }
                 ?.let { alerts += WeatherAlert(WeatherAlertType.HIGH_UV, (it.uvIndex ?: 0.0).roundToInt(), it.timeMillis) }
         }
 
         if (WeatherAlertType.POOR_AIR in enabled && !sentToday(WeatherAlertType.POOR_AIR)) {
             val aqi = forecast.airQuality?.europeanAqi
-            if (aqi != null && aqi > POOR_AIR_ABOVE) {
+            if (aqi != null && aqi > thresholds.poorAirAbove) {
                 alerts += WeatherAlert(WeatherAlertType.POOR_AIR, aqi, nowMillis)
             }
+        }
+
+        if (WeatherAlertType.STRONG_WIND in enabled && !sentToday(WeatherAlertType.STRONG_WIND)) {
+            nextHours.filter { it.windSpeedKmh != null }
+                .maxByOrNull { it.windSpeedKmh ?: 0.0 }
+                ?.takeIf { (it.windSpeedKmh ?: 0.0) >= thresholds.strongWindMinKmh }
+                ?.let { peakHour ->
+                    val peak = peakHour.windSpeedKmh ?: 0.0
+                    alerts += WeatherAlert(WeatherAlertType.STRONG_WIND, peak.roundToInt(), peakHour.timeMillis)
+                }
         }
 
         return alerts
