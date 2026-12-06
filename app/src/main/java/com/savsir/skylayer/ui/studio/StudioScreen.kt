@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,10 +78,10 @@ import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.EffectSourceMode
 import com.savsir.skylayer.domain.model.Freshness
 import com.savsir.skylayer.domain.model.LocationMode
-import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.ui.components.WeatherPreviewSurface
 import com.savsir.skylayer.ui.components.iconVector
-import kotlin.math.roundToInt
+import com.savsir.skylayer.ui.format.UnitFormat
+import kotlinx.coroutines.delay
 
 /**
  * The live wallpaper studio: full-bleed preview with the wallpaper, depth and effect tools. Opened
@@ -102,7 +103,11 @@ fun StudioScreen(
     val snapshot = uiState.snapshot
     val transient = uiState.transient
     // The day-flow slider moves only the preview's clock: light phase, day/night and moon
-    val previewSnapshot = rememberPreviewSnapshot(snapshot, transient.previewTimeOfDayMinutes)
+    val previewSnapshot = rememberPreviewSnapshot(
+        snapshot = snapshot,
+        previewTimeOfDayMinutes = transient.previewTimeOfDayMinutes,
+        utcOffsetSeconds = uiState.forecast?.utcOffsetSeconds
+    )
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -447,20 +452,22 @@ private fun WeatherStatusPill(
     val activeEffect = snapshot.studioPreviewEffectType
     val weather = snapshot.weather
     val tempC = weather.temperatureCelsius
+    val nowMillis by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
     // Never fetched: the stored values are only placeholders, so do not present them as weather
     val hasWeatherData = weather.updatedAtMillis > 0L
     // Several missed syncs in a row (offline, no location): say the data is old
     val isStale = hasWeatherData &&
-        System.currentTimeMillis() - weather.updatedAtMillis >
+        nowMillis - weather.updatedAtMillis >
         snapshot.settings.syncInterval.minutes * Freshness.STALE_AFTER_MISSED_SYNCS * 60_000L
-    val tempText = when {
-        !hasWeatherData -> stringResource(R.string.studio_temperature_unknown)
-        snapshot.settings.temperatureUnit == TemperatureUnit.CELSIUS ->
-            stringResource(R.string.studio_temperature_celsius, tempC.roundToInt())
-        else -> {
-            val tempF = (tempC * 9.0 / 5.0 + 32.0).roundToInt()
-            stringResource(R.string.studio_temperature_fahrenheit, tempF)
-        }
+    val tempText = if (hasWeatherData) {
+        UnitFormat.temperature(tempC, snapshot.settings.temperatureUnit)
+    } else {
+        stringResource(R.string.studio_temperature_unknown)
     }
     val effectLabel = stringResource(activeEffect.labelRes)
     val conditionText = if (isStale) {

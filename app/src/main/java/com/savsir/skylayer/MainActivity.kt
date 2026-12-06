@@ -24,6 +24,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,10 @@ class MainActivity : AppCompatActivity() {
 
     private val viewModel: StudioViewModel by viewModels()
     private var checkedRestoreAfterUpdate: Boolean = false
+    private var widgetPlaceRequest by mutableStateOf<WidgetPlaceRequest?>(null)
+    private var widgetPlaceSeq = 0
+
+    private data class WidgetPlaceRequest(val seq: Int, val placeId: String?)
 
     private val photoPickerLauncher = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -93,6 +98,9 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
 
         val wallpaperStorage = (application as SkyLayerApp).container.wallpaperStorage
+        if (savedInstanceState == null) {
+            handlePlaceIntent(intent)
+        }
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -146,10 +154,34 @@ class MainActivity : AppCompatActivity() {
                     onRequestNotificationPermission = { requestNotificationPermission() },
                     onOpenAppSettings = { openAppSettings() }
                 )
+
+                val placeRequest = widgetPlaceRequest
+                LaunchedEffect(placeRequest, showStudio) {
+                    if (placeRequest != null) {
+                        if (showStudio) {
+                            showStudio = false
+                        } else {
+                            viewModel.selectPlaceById(placeRequest.placeId)
+                            widgetPlaceRequest = null
+                        }
+                    }
+                }
             }
         }
 
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePlaceIntent(intent)
+    }
+
+    private fun handlePlaceIntent(intent: Intent?) {
+        if (intent?.hasExtra(EXTRA_PLACE_ID) == true) {
+            widgetPlaceRequest = WidgetPlaceRequest(++widgetPlaceSeq, intent.getStringExtra(EXTRA_PLACE_ID))
+        }
     }
 
     override fun onResume() {
@@ -277,5 +309,9 @@ class MainActivity : AppCompatActivity() {
                 ).show()
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_PLACE_ID = "com.savsir.skylayer.EXTRA_PLACE_ID"
     }
 }

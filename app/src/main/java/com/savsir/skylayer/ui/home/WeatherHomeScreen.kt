@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -111,10 +112,13 @@ fun WeatherHomeScreen(
 
     val pagerState = rememberPagerState(pageCount = { 1 + savedPlaces.size })
 
-    // The places sheet picks a page; it lives outside this screen, so the request comes this way
-    LaunchedEffect(pagerState) {
-        viewModel.pageRequests.collect { page ->
-            if (page in 0 until pagerState.pageCount) pagerState.animateScrollToPage(page)
+    // The places sheet or a widget tap picks a page; wait until savedPlaces loads so pageCount includes it
+    val pendingPage by viewModel.pageRequests.collectAsState()
+    LaunchedEffect(pendingPage, pagerState.pageCount) {
+        val page = pendingPage ?: return@LaunchedEffect
+        if (page in 0 until pagerState.pageCount) {
+            viewModel.consumePageRequest()
+            pagerState.animateScrollToPage(page)
         }
     }
     val settledPlaceId = savedPlaces.getOrNull(pagerState.settledPage - 1)?.id
@@ -287,6 +291,7 @@ fun WeatherHomeScreen(
                         wallpaperStorage = wallpaperStorage,
                         viewModel = viewModel,
                         nowMillis = nowMillis,
+                        isPageActive = pagerState.currentPage == 0,
                         nestedScrollConnection = scrollBehavior.nestedScrollConnection,
                         onOpenStudio = onOpenStudio,
                         onPickWallpaper = onPickWallpaper,
@@ -332,6 +337,7 @@ private fun CurrentLocationPage(
     wallpaperStorage: WallpaperStorage,
     viewModel: StudioViewModel,
     nowMillis: Long,
+    isPageActive: Boolean,
     nestedScrollConnection: NestedScrollConnection,
     onOpenStudio: () -> Unit,
     onPickWallpaper: () -> Unit,
@@ -374,7 +380,8 @@ private fun CurrentLocationPage(
                 wallpaperStorage = wallpaperStorage,
                 onOpenStudio = onOpenStudio,
                 onPickWallpaper = onPickWallpaper,
-                onApplyWallpaper = onApplyWallpaper
+                onApplyWallpaper = onApplyWallpaper,
+                isPageActive = isPageActive
             )
 
             Text(

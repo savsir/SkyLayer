@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.text.format.DateFormat
 import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -86,7 +87,7 @@ class WeatherAlertNotifier(context: Context) {
         } else {
             localized.getString(R.string.daily_summary_title, high, low)
         }
-        val hourFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.ofTotalSeconds(utcOffsetSeconds))
+        val hourFormat = hourFormatter(localized, ZoneOffset.ofTotalSeconds(utcOffsetSeconds))
         val parts = buildList {
             summary.effectType?.let { add(localized.getString(it.labelRes)) }
             val rainFrom = summary.rainFromMillis
@@ -132,7 +133,7 @@ class WeatherAlertNotifier(context: Context) {
         ensureChannel(localized)
 
         val zone: ZoneId = utcOffsetSeconds?.let { ZoneOffset.ofTotalSeconds(it) } ?: ZoneId.systemDefault()
-        val hourFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(zone)
+        val hourFormat = hourFormatter(localized, zone)
         val contentIntent = openAppIntent()
 
         alerts.forEach { alert ->
@@ -155,6 +156,34 @@ class WeatherAlertNotifier(context: Context) {
             }
         }
     }
+
+    fun showTestNotification(settings: UserSettings) {
+        if (!canNotify() || !hasPermission()) return
+        val localized = localizedContext(settings)
+        ensureChannel(localized)
+        val title = localized.getString(R.string.alert_test_title)
+        val body = localized.getString(R.string.alert_test_body)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_weather)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .build()
+        try {
+            manager.notify(TEST_NOTIFICATION_ID, notification)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "could not post the test alert", error)
+        }
+    }
+
+    private fun hourFormatter(localized: Context, zone: ZoneId): DateTimeFormatter =
+        DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a")
+            .withLocale(localized.resources.configuration.locales[0])
+            .withZone(zone)
 
     /** Created on the first alert, not at start-up; re-creating only refreshes its (localized) name. */
     private fun ensureChannel(localized: Context) {
@@ -190,6 +219,12 @@ class WeatherAlertNotifier(context: Context) {
             localized.getString(R.string.alert_high_uv_body, alert.value)
         WeatherAlertType.POOR_AIR -> localized.getString(R.string.alert_poor_air_title) to
             localized.getString(R.string.alert_poor_air_body, alert.value)
+        WeatherAlertType.STRONG_WIND -> localized.getString(R.string.alert_strong_wind_title) to
+            localized.getString(
+                R.string.alert_strong_wind_body,
+                UnitFormat.windSpeed(localized, alert.value.toDouble(), settings.windSpeedUnit),
+                hourFormat.format(Instant.ofEpochMilli(alert.atMillis))
+            )
     }
 
     /**
@@ -209,6 +244,7 @@ class WeatherAlertNotifier(context: Context) {
         const val SUMMARY_CHANNEL_ID = "daily_summary"
         private const val SUMMARY_NOTIFICATION_ID = 2000
         private const val NOTIFICATION_ID_BASE = 1000
+        private const val TEST_NOTIFICATION_ID = NOTIFICATION_ID_BASE + 99
         private const val TAG = "WeatherAlertNotifier"
     }
 }

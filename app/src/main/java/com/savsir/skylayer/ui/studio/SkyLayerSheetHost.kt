@@ -9,7 +9,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
@@ -21,19 +21,25 @@ import com.savsir.skylayer.ui.sheets.PlacesBottomSheet
 import com.savsir.skylayer.ui.settings.SettingsScreen
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * The snapshot the Studio preview draws: [snapshot] at the day-flow slider's time of day, or as
  * is while the slider follows the clock.
  */
 @Composable
-fun rememberPreviewSnapshot(snapshot: SkyLayerSnapshot, previewTimeOfDayMinutes: Int?): SkyLayerSnapshot =
-    remember(snapshot, previewTimeOfDayMinutes) {
+fun rememberPreviewSnapshot(
+    snapshot: SkyLayerSnapshot,
+    previewTimeOfDayMinutes: Int?,
+    utcOffsetSeconds: Int? = null
+): SkyLayerSnapshot =
+    remember(snapshot, previewTimeOfDayMinutes, utcOffsetSeconds) {
         if (previewTimeOfDayMinutes == null) {
             snapshot
         } else {
-            val atMillis = LocalDate.now()
-                .atStartOfDay(ZoneId.systemDefault())
+            val zone = utcOffsetSeconds?.let { ZoneOffset.ofTotalSeconds(it) } ?: ZoneId.systemDefault()
+            val atMillis = LocalDate.now(zone)
+                .atStartOfDay(zone)
                 .plusMinutes(previewTimeOfDayMinutes.toLong())
                 .toInstant()
                 .toEpochMilli()
@@ -56,14 +62,19 @@ fun SkyLayerSheetHost(
     onRequestNotificationPermission: () -> Unit,
     onOpenAppSettings: () -> Unit
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val snapshot = uiState.snapshot
     val transient = uiState.transient
-    val previewSnapshot = rememberPreviewSnapshot(snapshot, transient.previewTimeOfDayMinutes)
+    val utcOffsetSeconds = uiState.forecast?.utcOffsetSeconds
+    val previewSnapshot = rememberPreviewSnapshot(
+        snapshot = snapshot,
+        previewTimeOfDayMinutes = transient.previewTimeOfDayMinutes,
+        utcOffsetSeconds = utcOffsetSeconds
+    )
 
     LaunchedEffect(transient.transientMessageRes) {
         val msgRes = transient.transientMessageRes ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(context.getString(msgRes))
+        snackbarHostState.showSnackbar(resources.getString(msgRes))
         viewModel.clearMessage()
     }
 
@@ -78,7 +89,8 @@ fun SkyLayerSheetHost(
                 onSourceModeChanged = { viewModel.setSourceMode(it) },
                 onPreviewEffectSelected = { viewModel.setPreviewEffect(it) },
                 onPreviewDaylightModeChanged = { viewModel.setPreviewDaylightMode(it) },
-                onIntensityChanged = { viewModel.updateIntensity(it) }
+                onIntensityChanged = { viewModel.updateIntensity(it) },
+                utcOffsetSeconds = utcOffsetSeconds
             )
         }
         StudioSheet.DEPTH -> {
@@ -122,7 +134,10 @@ fun SkyLayerSheetHost(
                 currentLocationName = snapshot.weather.locationName.takeIf { it.isNotBlank() }
                     ?: snapshot.settings.manualCityName.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.studio_weather_unknown_location),
+                currentWeather = snapshot.weather,
                 places = uiState.savedPlaces,
+                placeWeather = uiState.placeWeather,
+                settings = snapshot.settings,
                 query = transient.cityQuery,
                 results = transient.cityResults,
                 isSearching = transient.isSearchingCities,
@@ -131,6 +146,7 @@ fun SkyLayerSheetHost(
                 onDismiss = { viewModel.closeSheet() },
                 onOpenCurrentLocation = { viewModel.openSheet(StudioSheet.LOCATION) },
                 onSelectPage = { viewModel.selectPlacePage(it) },
+                onMovePlace = { id, delta -> viewModel.movePlaceById(id, delta) },
                 onRemovePlace = { viewModel.removePlace(it) },
                 onQueryChange = { q, lang -> viewModel.onCityQueryChanged(q, lang) },
                 onAddPlace = { viewModel.addPlace(it) }
@@ -164,6 +180,9 @@ fun SkyLayerSheetHost(
             onAlertEnabledChanged = { type, enabled -> viewModel.setAlertEnabled(type, enabled) },
             canNotifySummary = transient.canNotifySummary,
             onDailySummaryChanged = { viewModel.setDailySummaryMinutes(it) },
+            onQuietHoursChanged = { enabled, start, end -> viewModel.setQuietHours(enabled, start, end) },
+            onAlertThresholdsChanged = { viewModel.setAlertThresholds(it) },
+            onSendTestAlert = { viewModel.sendTestAlert() },
             onRequestNotificationPermission = onRequestNotificationPermission,
             onOpenAppSettings = onOpenAppSettings
         )

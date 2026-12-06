@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.savsir.skylayer.R
 import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.domain.model.AlertThresholds
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.EffectDuration
@@ -32,11 +33,9 @@ import com.savsir.skylayer.worker.WeatherSyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -114,10 +113,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var refreshJob: Job? = null
     private val placeRefreshJobs = mutableMapOf<String, Job>()
 
-    private val pageRequestFlow = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    private val pendingPageRequest = MutableStateFlow<Int?>(null)
 
-    /** Home pager pages to scroll to, picked in the places sheet (0 is the current location). */
-    val pageRequests: SharedFlow<Int> = pageRequestFlow.asSharedFlow()
+    /** Pending home pager page to scroll to (0 is the current location), cleared once scrolled. */
+    val pageRequests: StateFlow<Int?> = pendingPageRequest.asStateFlow()
 
     val uiState: StateFlow<StudioUiState> = combine(
         container.preferences.snapshotFlow,
@@ -517,6 +516,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setQuietHours(enabled: Boolean, startMinutes: Int, endMinutes: Int) {
+        viewModelScope.launch {
+            container.preferences.updateSettings {
+                it.copy(
+                    quietHoursEnabled = enabled,
+                    quietStartMinutes = startMinutes,
+                    quietEndMinutes = endMinutes
+                )
+            }
+        }
+    }
+
+    fun setAlertThresholds(thresholds: AlertThresholds) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(alertThresholds = thresholds) }
+        }
+    }
+
+    fun sendTestAlert() {
+        viewModelScope.launch {
+            val settings = container.preferences.snapshotFlow.first().settings
+            container.alertNotifier.showTestNotification(settings)
+            if (container.alertNotifier.canNotify()) {
+                transientState.update { it.copy(transientMessageRes = R.string.settings_alerts_test_sent) }
+            }
+        }
+    }
+
     fun setLocationModeGps() {
         viewModelScope.launch {
             container.preferences.updateSettings { it.copy(locationMode = LocationMode.GPS) }
@@ -589,9 +616,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** Saves a city from the places sheet's search and fetches its weather; the sheet stays open. */
     fun addPlace(result: CitySearchResult) {
         val place = SavedPlaces.fromSearch(result)
+        citySearchJob?.cancel()
         viewModelScope.launch {
             container.preferences.updateSavedPlaces { SavedPlaces.add(it, place) }
+            transientState.update {
+                it.copy(
+                    cityQuery = "",
+                    cityResults = emptyList(),
+                    isSearchingCities = false,
+                    hasSearchedCities = false,
+                    citySearchFailed = false,
+                    transientMessageRes = R.string.places_added
+                )
+            }
             refreshPlace(place.id)
+        }
+    }
+
+    fun movePlace(fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            container.preferences.updateSavedPlaces { SavedPlaces.move(it, fromIndex, toIndex) }
+        }
+    }
+
+    fun movePlaceById(id: String, delta: Int) {
+        viewModelScope.launch {
+            container.preferences.updateSavedPlaces { SavedPlaces.moveById(it, id, delta) }
         }
     }
 
@@ -606,7 +656,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     /** Closes the places sheet and asks the home pager to show [page]. */
     fun selectPlacePage(page: Int) {
         closeSheet()
-        pageRequestFlow.tryEmit(page)
+        pendingPageRequest.value = page
+    }
+
+    fun consumePageRequest() {
+        pendingPageRequest.value = null
+    }
+
+    fun selectPlaceById(placeId: String?) {
+        viewModelScope.launch {
+            if (placeId == null) {
+                pendingPageRequest.value = 0
+            } else {
+                val index = container.preferences.savedPlacesFlow.first()
+                    .indexOfFirst { it.id == placeId }
+                if (index >= 0) {
+                    pendingPageRequest.value = index + 1
+                }
+            }
+        }
     }
 
     /**

@@ -53,6 +53,24 @@ object SavedPlaces {
     fun remove(places: List<SavedPlace>, id: String): List<SavedPlace> =
         places.filterNot { it.id == id }
 
+    /** Moves the element at [fromIndex] to [toIndex], returning [places] unchanged if indices match or are out of bounds. */
+    fun move(places: List<SavedPlace>, fromIndex: Int, toIndex: Int): List<SavedPlace> {
+        if (fromIndex == toIndex || fromIndex !in places.indices || toIndex !in places.indices) {
+            return places
+        }
+        return places.toMutableList().apply {
+            val item = removeAt(fromIndex)
+            add(toIndex, item)
+        }
+    }
+
+    /** Moves the place with [id] by [delta] positions, returning [places] unchanged if not found or out of bounds. */
+    fun moveById(places: List<SavedPlace>, id: String, delta: Int): List<SavedPlace> {
+        val index = places.indexOfFirst { it.id == id }
+        if (index < 0) return places
+        return move(places, index, index + delta)
+    }
+
     /** Drops the weather of places no longer in [places]. */
     fun pruneCache(cache: Map<String, PlaceWeather>, places: List<SavedPlace>): Map<String, PlaceWeather> {
         val ids = places.mapTo(HashSet()) { it.id }

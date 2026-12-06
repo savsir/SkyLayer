@@ -36,4 +36,37 @@ class SavedPlacesTest {
 
     @Test fun `no province or country leaves the bare name`() =
         assertEquals("Atlantis", city("Atlantis", null, country = "").displayName())
+
+    @Test fun `move forward shifts item to later index`() {
+        val list = listOf(p(1.0, 0.0, "A"), p(2.0, 0.0, "B"), p(3.0, 0.0, "C"))
+        assertEquals(listOf("B", "C", "A"), SavedPlaces.move(list, 0, 2).map { it.name })
+    }
+
+    @Test fun `move backward shifts item to earlier index`() {
+        val list = listOf(p(1.0, 0.0, "A"), p(2.0, 0.0, "B"), p(3.0, 0.0, "C"))
+        assertEquals(listOf("C", "A", "B"), SavedPlaces.move(list, 2, 0).map { it.name })
+    }
+
+    @Test fun `move with same index is a no-op`() {
+        val list = listOf(p(1.0, 0.0, "A"), p(2.0, 0.0, "B"))
+        assertEquals(list, SavedPlaces.move(list, 1, 1))
+    }
+
+    @Test fun `move with out-of-bounds index is a no-op`() {
+        val list = listOf(p(1.0, 0.0, "A"), p(2.0, 0.0, "B"))
+        assertEquals(list, SavedPlaces.move(list, -1, 1))
+        assertEquals(list, SavedPlaces.move(list, 0, 2))
+        assertEquals(list, SavedPlaces.move(list, 5, 0))
+    }
+
+    @Test fun `moveById shifts target place safely`() {
+        val a = p(1.0, 0.0, "A")
+        val b = p(2.0, 0.0, "B")
+        val c = p(3.0, 0.0, "C")
+        val list = listOf(a, b, c)
+        assertEquals(listOf("B", "A", "C"), SavedPlaces.moveById(list, b.id, -1).map { it.name })
+        assertEquals(listOf("A", "C", "B"), SavedPlaces.moveById(list, b.id, 1).map { it.name })
+        assertEquals(list, SavedPlaces.moveById(list, a.id, -1))
+        assertEquals(list, SavedPlaces.moveById(list, "missing", 1))
+    }
 }

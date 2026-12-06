@@ -38,6 +38,8 @@ import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.ui.components.iconVector
 import com.savsir.skylayer.ui.studio.MINUTES_PER_DAY
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.math.roundToInt
 
 @OptIn(
@@ -55,7 +57,8 @@ fun EffectsBottomSheet(
     onSourceModeChanged: (EffectSourceMode) -> Unit,
     onPreviewEffectSelected: (WeatherEffectType) -> Unit,
     onPreviewDaylightModeChanged: (PreviewDaylightMode) -> Unit,
-    onIntensityChanged: (Float) -> Unit
+    onIntensityChanged: (Float) -> Unit,
+    utcOffsetSeconds: Int? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
 
@@ -159,7 +162,8 @@ fun EffectsBottomSheet(
 
             DayFlowSlider(
                 minutes = previewTimeOfDayMinutes,
-                onMinutesChange = onPreviewTimeOfDayChanged
+                onMinutesChange = onPreviewTimeOfDayChanged,
+                utcOffsetSeconds = utcOffsetSeconds
             )
 
             Text(
@@ -209,9 +213,11 @@ fun EffectsBottomSheet(
 @Composable
 private fun DayFlowSlider(
     minutes: Int?,
-    onMinutesChange: (Int?) -> Unit
+    onMinutesChange: (Int?) -> Unit,
+    utcOffsetSeconds: Int? = null
 ) {
-    val nowMinutes = LocalTime.now().let { it.hour * 60 + it.minute }
+    val zone = utcOffsetSeconds?.let { ZoneOffset.ofTotalSeconds(it) } ?: ZoneId.systemDefault()
+    val nowMinutes = LocalTime.now(zone).let { it.hour * 60 + it.minute }
     val shown = minutes ?: nowMinutes
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
