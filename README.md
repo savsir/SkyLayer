@@ -61,11 +61,7 @@ SkyLayer has no accounts, ads, analytics or crash reporting, and no analytics or
 
 No signing keys or API keys are committed to this repository.
 
-1. Copy `keystore.properties.example` to `keystore.properties` (already ignored by `.gitignore`):
-   ```bash
-   cp keystore.properties.example keystore.properties
-   ```
-2. Generate a release keystore (e.g., via Android Studio **Build > Generate Signed App Bundle / APK...** or `keytool`) and fill in `keystore.properties`:
+1. Generate a release keystore (e.g., via Android Studio **Build > Generate Signed App Bundle / APK...** or `keytool`) and create a `keystore.properties` file in the project root (already ignored by `.gitignore`):
    ```properties
    storeFile=../skylayer-release.jks
    storePassword=your-store-password
@@ -73,7 +69,7 @@ No signing keys or API keys are committed to this repository.
    keyPassword=your-key-password
    ```
    Alternatively, provide the `SIGNING_STORE_FILE`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, and `SIGNING_KEY_PASSWORD` environment variables (useful for CI/CD).
-3. Build the release bundle or APK from Android Studio (or Gradle `:app:bundleRelease` / `:app:assembleRelease`).
+2. Build the release bundle or APK from Android Studio (or Gradle `:app:bundleRelease` / `:app:assembleRelease`).
    - If no signing configuration is provided, release builds fall back to the local `debug` keystore so contributors can compile and run the `release` variant on a device freely (not suitable for store distribution).
 
 ## Contributing
