@@ -1,8 +1,10 @@
 package com.savsir.skylayer.widget
 
+import android.annotation.SuppressLint
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -19,10 +21,15 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.actionStartActivity
+import androidx.glance.action.Action
+import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
@@ -48,6 +55,8 @@ import androidx.glance.unit.ColorProvider
 import com.savsir.skylayer.MainActivity
 import com.savsir.skylayer.R
 import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.domain.model.WeatherState
+import com.savsir.skylayer.worker.WeatherSyncWorker
 import kotlinx.coroutines.flow.first
 
 /**
@@ -72,13 +81,42 @@ class WeatherWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val preferences = (context.applicationContext as SkyLayerApp).container.preferences
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
         val initialSnapshot = preferences.snapshotFlow.first()
         val initialForecast = preferences.forecastFlow.first()
+        val initialSavedPlaces = preferences.savedPlacesFlow.first()
+        val initialPlaceWeather = preferences.placeWeatherFlow.first()
+        val initialWidgetPlaces = preferences.widgetPlacesFlow.first()
 
         provideContent {
             val snapshot by preferences.snapshotFlow.collectAsState(initialSnapshot)
             val forecast by preferences.forecastFlow.collectAsState(initialForecast)
-            val data = WeatherWidgetData.from(LocalContext.current, snapshot, forecast)
+            val savedPlaces by preferences.savedPlacesFlow.collectAsState(initialSavedPlaces)
+            val placeWeather by preferences.placeWeatherFlow.collectAsState(initialPlaceWeather)
+            val widgetPlaces by preferences.widgetPlacesFlow.collectAsState(initialWidgetPlaces)
+
+            val boundPlaceId = widgetPlaces[appWidgetId]
+            val boundPlace = boundPlaceId?.let { pid -> savedPlaces.firstOrNull { it.id == pid } }
+            val currentContext = LocalContext.current
+            val data = if (boundPlace != null) {
+                val cached = placeWeather[boundPlace.id]
+                WeatherWidgetData.from(
+                    context = currentContext,
+                    weather = cached?.weather ?: WeatherState(locationName = boundPlace.name),
+                    forecast = cached?.forecast,
+                    settings = snapshot.settings,
+                    placeId = boundPlace.id,
+                    placeNameOverride = boundPlace.name
+                )
+            } else {
+                WeatherWidgetData.from(
+                    context = currentContext,
+                    weather = snapshot.weather,
+                    forecast = forecast,
+                    settings = snapshot.settings,
+                    placeId = null
+                )
+            }
             WeatherWidgetContent(data)
         }
     }
@@ -92,12 +130,23 @@ class WeatherWidget : GlanceAppWidget() {
     }
 }
 
+class WeatherWidgetRefreshAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        WeatherSyncWorker.refreshNow(context)
+    }
+}
+
 /**
  * The widget's own color roles (widget_colors.xml in the res/values folders): Material You tones of the wallpaper
  * from Android 12, the app's scheme before. Resource colors, so the launcher resolves them and they
  * follow light/dark and wallpaper changes without a redraw. Own roles rather than Glance's theme:
  * its dark surface made near-black chips on a brown container.
  */
+@SuppressLint("RestrictedApi")
 private object WidgetColors {
     val container = ColorProvider(R.color.widget_container)
     val onContainer = ColorProvider(R.color.widget_on_container)
@@ -152,13 +201,22 @@ private val BUCKETS = setOf(
 @Composable
 private fun WeatherWidgetContent(data: WeatherWidgetData) {
     val size = LocalSize.current
+    val context = LocalContext.current
+    val openAppAction = actionStartActivity(
+        Intent(context, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_PLACE_ID, data.placeId)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+    )
     val root = GlanceModifier
         .fillMaxSize()
-        .clickable(actionStartActivity<MainActivity>())
+        .clickable(openAppAction)
     when {
         size.height < TWO_ROWS -> PillLayout(data, size, root)
-        size.width < MEDIUM_WIDTH -> SquareLayout(data, size, root)
-        else -> CardLayout(data, size, root)
+        size.width < MEDIUM_WIDTH -> SquareLayout(data, size, root, openAppAction)
+        else -> CardLayout(data, size, root, openAppAction)
     }
 }
 
@@ -255,12 +313,12 @@ private fun RowScope.PillHours(hours: List<WeatherWidgetHour>, showIcon: Boolean
 // ---- Two rows, narrow: square card --------------------------------------------------------------
 
 @Composable
-private fun SquareLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier) {
+private fun SquareLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier, openAppAction: Action) {
     val colors = WidgetColors
     val color = colors.onContainer
     val roomy = size.width >= SQUARE_ROOMY && size.height >= SQUARE_ROOMY
     if (roomy && size.height >= TALL) {
-        TallSquareLayout(data, root)
+        TallSquareLayout(data, root, openAppAction)
         return
     }
     Column(
@@ -356,7 +414,7 @@ private fun SquareHourStrip(hours: List<WeatherWidgetHour>, modifier: GlanceModi
  * scrolling list of the next days fills the rest.
  */
 @Composable
-private fun TallSquareLayout(data: WeatherWidgetData, root: GlanceModifier) {
+private fun TallSquareLayout(data: WeatherWidgetData, root: GlanceModifier, openAppAction: Action) {
     val colors = WidgetColors
     Column(
         modifier = root
@@ -382,6 +440,7 @@ private fun TallSquareLayout(data: WeatherWidgetData, root: GlanceModifier) {
                 data.days,
                 showChance = false,
                 cardPadding = SQUARE_PADDING,
+                openAppAction = openAppAction,
                 modifier = GlanceModifier.fillMaxWidth().defaultWeight()
             )
         }
@@ -391,11 +450,11 @@ private fun TallSquareLayout(data: WeatherWidgetData, root: GlanceModifier) {
 // ---- Two rows, wide: card with hourly chips -------------------------------------------------
 
 @Composable
-private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier) {
+private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier, openAppAction: Action) {
     val colors = WidgetColors
     val wide = size.width >= WIDE_WIDTH
     if (size.height >= TALL) {
-        TallCardLayout(data, size, root)
+        TallCardLayout(data, size, root, openAppAction)
         return
     }
     // Room left for the chips under the 46dp header, the 10dp gap and the 14dp padding
@@ -451,7 +510,18 @@ private fun CardHeader(data: WeatherWidgetData, showHighLow: Boolean, showWind: 
         WeatherBadge(data, 46.dp)
         Spacer(GlanceModifier.width(10.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(text = data.temperature, style = textStyle(color, 28.sp, FontWeight.Medium), maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = data.temperature, style = textStyle(color, 28.sp, FontWeight.Medium), maxLines = 1)
+                if (data.isStale) {
+                    Spacer(GlanceModifier.width(6.dp))
+                    Text(
+                        text = LocalContext.current.getString(R.string.widget_outdated),
+                        style = textStyle(color, 11.sp),
+                        maxLines = 1,
+                        modifier = GlanceModifier.clickable(actionRunCallback<WeatherWidgetRefreshAction>())
+                    )
+                }
+            }
             if (data.hasWeather) {
                 Text(text = data.conditionAndPlace, style = textStyle(color, 12.sp), maxLines = 1)
             } else {
@@ -482,7 +552,7 @@ private fun CardHeader(data: WeatherWidgetData, showHighLow: Boolean, showWind: 
  * days (up to a week) takes the height that is left, showing as many as the real height fits.
  */
 @Composable
-private fun TallCardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier) {
+private fun TallCardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifier, openAppAction: Action) {
     val colors = WidgetColors
     val showDays = data.days.size >= 2
     // Each chip wants about 52dp of width; nothing sits beside them here
@@ -507,7 +577,13 @@ private fun TallCardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceMo
         if (showDays) {
             Spacer(GlanceModifier.height(8.dp))
             Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(horizontal = 3.dp)) {
-                DayList(data.days, showChance = true, cardPadding = CARD_PADDING, modifier = GlanceModifier.fillMaxSize())
+                DayList(
+                    days = data.days,
+                    showChance = true,
+                    cardPadding = CARD_PADDING,
+                    openAppAction = openAppAction,
+                    modifier = GlanceModifier.fillMaxSize()
+                )
             }
         }
     }
@@ -519,7 +595,13 @@ private fun TallCardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceMo
  * clicks to the card, so each opens the app itself.
  */
 @Composable
-private fun DayList(days: List<WeatherWidgetDay>, showChance: Boolean, cardPadding: Dp, modifier: GlanceModifier) {
+private fun DayList(
+    days: List<WeatherWidgetDay>,
+    showChance: Boolean,
+    cardPadding: Dp,
+    openAppAction: Action,
+    modifier: GlanceModifier
+) {
     val colors = WidgetColors
     Box(modifier = modifier.innerPanel(colors.chip, cardPadding).padding(horizontal = 10.dp, vertical = 2.dp)) {
         LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
@@ -530,7 +612,7 @@ private fun DayList(days: List<WeatherWidgetDay>, showChance: Boolean, cardPaddi
                     GlanceModifier
                         .fillMaxWidth()
                         .height(DAY_ROW_HEIGHT)
-                        .clickable(actionStartActivity<MainActivity>())
+                        .clickable(openAppAction)
                 )
             }
         }

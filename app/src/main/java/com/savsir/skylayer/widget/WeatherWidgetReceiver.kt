@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.worker.WeatherSyncWorker
 
 class WeatherWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -30,5 +31,11 @@ class WeatherWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         WeatherSyncWorker.refreshNow(context)
+    }
+
+    /** Let Glance clean up its widget session/state, and prune our city bindings asynchronously. */
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        (context.applicationContext as? SkyLayerApp)?.onWidgetsDeleted(appWidgetIds)
     }
 }

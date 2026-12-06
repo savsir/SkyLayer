@@ -4,9 +4,13 @@ import android.content.Context
 import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import com.savsir.skylayer.R
+import com.savsir.skylayer.domain.model.DataFreshness
+import com.savsir.skylayer.domain.model.Freshness
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
+import com.savsir.skylayer.domain.model.WeatherState
 import com.savsir.skylayer.ui.format.UnitFormat
 import java.time.Instant
 import java.time.ZoneOffset
@@ -24,7 +28,9 @@ internal data class WeatherWidgetData(
     val highLow: String?,
     val wind: String,
     val hours: List<WeatherWidgetHour>,
-    val days: List<WeatherWidgetDay>
+    val days: List<WeatherWidgetDay>,
+    val placeId: String? = null,
+    val isStale: Boolean = false
 ) {
     val conditionAndPlace: String
         get() = place.takeIf { it.isNotBlank() }?.let { condition + " · " + it } ?: condition
@@ -41,11 +47,29 @@ internal data class WeatherWidgetData(
             snapshot: SkyLayerSnapshot,
             forecast: WeatherForecast?,
             nowMillis: Long = System.currentTimeMillis()
+        ): WeatherWidgetData = from(
+            context = context,
+            weather = snapshot.weather,
+            forecast = forecast,
+            settings = snapshot.settings,
+            nowMillis = nowMillis
+        )
+
+        fun from(
+            context: Context,
+            weather: WeatherState,
+            forecast: WeatherForecast?,
+            settings: UserSettings,
+            placeId: String? = null,
+            placeNameOverride: String? = null,
+            nowMillis: Long = System.currentTimeMillis()
         ): WeatherWidgetData {
-            val weather = snapshot.weather
-            val unit = snapshot.settings.temperatureUnit
+            val unit = settings.temperatureUnit
             val effect = weather.resolveEffectType(nowMillis)
             val hasWeather = weather.updatedAtMillis > 0L
+            val isStale = hasWeather &&
+                Freshness.of(weather.updatedAtMillis, nowMillis, settings.syncInterval, isOnline = true) != DataFreshness.FRESH
+            val place = placeNameOverride?.takeIf { it.isNotBlank() } ?: weather.locationName
             val today = forecast?.dayAt(nowMillis)
 
             val hours = forecast?.let { fc ->
@@ -91,7 +115,7 @@ internal data class WeatherWidgetData(
                 effect = effect,
                 temperature = if (hasWeather) UnitFormat.temperature(weather.temperatureCelsius, unit) else "--°",
                 condition = context.getString(effect.labelRes),
-                place = weather.locationName,
+                place = place,
                 precipitationToday = today?.precipitationProbabilityMax?.let { precipitationText(context, it) },
                 highLow = today?.let {
                     context.getString(
@@ -100,9 +124,11 @@ internal data class WeatherWidgetData(
                         UnitFormat.temperature(it.minCelsius, unit)
                     )
                 },
-                wind = UnitFormat.windSpeed(context, weather.windSpeedKmh, snapshot.settings.windSpeedUnit),
+                wind = UnitFormat.windSpeed(context, weather.windSpeedKmh, settings.windSpeedUnit),
                 hours = hours,
-                days = days
+                days = days,
+                placeId = placeId,
+                isStale = isStale
             )
         }
 

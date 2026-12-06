@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2x1 by default and resizable to any size: the layout changes shape and shows more as it
+     grows (WeatherWidget). No maxResize*: launchers that honor it would only cut the widget short. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.savsir.skylayer.widget.WeatherWidgetConfigActivity"
+    android:description="@string/widget_weather_description"
+    android:initialLayout="@layout/widget_weather_loading"
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="40dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional" />

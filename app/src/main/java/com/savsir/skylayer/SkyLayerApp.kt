@@ -103,6 +103,13 @@ class SkyLayerApp : Application() {
         keepWidgetsCurrent()
     }
 
+    internal fun onWidgetsDeleted(appWidgetIds: IntArray) {
+        if (!::container.isInitialized || appWidgetIds.isEmpty()) return
+        appScope.launch(Dispatchers.IO) {
+            runCatching { container.preferences.removeWidgetPlaces(appWidgetIds) }
+        }
+    }
+
     /**
      * Redraws the weather widgets whenever a sync (from the app, the wallpaper or the worker, all in
      * this process) saves new weather or forecast, or the units change. The first value redraws them
@@ -115,8 +122,12 @@ class SkyLayerApp : Application() {
         appScope.launch {
             combine(
                 preferences.snapshotFlow.map { Triple(it.weather, it.settings.temperatureUnit, it.settings.windSpeedUnit) },
-                preferences.forecastFlow
-            ) { current, forecast -> current to forecast }
+                preferences.forecastFlow,
+                preferences.placeWeatherFlow,
+                preferences.widgetPlacesFlow
+            ) { current, forecast, placeWeather, widgetPlaces ->
+                listOf(current, forecast, placeWeather, widgetPlaces)
+            }
                 .distinctUntilChanged()
                 .collectLatest {
                     try {
