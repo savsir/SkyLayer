@@ -22,8 +22,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,9 +44,11 @@ internal fun WallpaperCard(
     wallpaperStorage: WallpaperStorage,
     onOpenStudio: () -> Unit,
     onPickWallpaper: () -> Unit,
-    onApplyWallpaper: () -> Unit
+    onApplyWallpaper: () -> Unit,
+    isPageActive: Boolean = true
 ) {
     val hasWallpaper = uiState.snapshot.config.hasBackground
+    var isOnScreen by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -53,12 +61,18 @@ internal fun WallpaperCard(
                     .height(220.dp)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(26.dp))
+                    .onGloballyPositioned { coords ->
+                        val win = coords.boundsInWindow()
+                        isOnScreen = coords.isAttached && win.height > 1f && win.width > 1f
+                    }
             ) {
                 WeatherPreviewSurface(
                     snapshot = uiState.snapshot,
                     wallpaperStorage = wallpaperStorage,
                     modifier = Modifier.fillMaxSize(),
-                    isThrottled = uiState.transient.activeSheet != null
+                    isThrottled = uiState.transient.activeSheet != null,
+                    isVisible = isOnScreen && isPageActive &&
+                        uiState.transient.activeSheet != com.savsir.skylayer.ui.studio.StudioSheet.SETTINGS
                 )
                 // Covers the preview: a tap opens the Studio and the pinch-zoom stays there
                 Box(

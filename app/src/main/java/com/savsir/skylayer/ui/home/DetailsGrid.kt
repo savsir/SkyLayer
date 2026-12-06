@@ -21,9 +21,9 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,25 +58,30 @@ internal fun buildDetailTiles(
     settings: UserSettings,
     windKmh: Double,
     windDirection: Double?,
+    windGustsKmh: Double?,
     humidity: Int?,
+    dewPointCelsius: Double?,
     uvIndex: Double?,
     precipitationToday: Int?,
     precipitationSumToday: Double?,
     pressureHpa: Double?,
     cloudCover: Int,
-    sunrise: String?,
-    sunset: String?
+    visibilityMeters: Double?
 ): List<DetailTile> {
     val context = LocalContext.current
     val directions = stringArrayResource(R.array.home_wind_directions)
     val uvLevels = stringArrayResource(R.array.home_uv_levels)
     return buildList {
+        val windDirText = windDirection?.let { directions[compassIndex(it, directions.size)] }
+        val windGustsText = windGustsKmh?.takeIf { it >= windKmh + 5.0 }?.let {
+            stringResource(R.string.home_wind_gusts, UnitFormat.windSpeed(context, it, settings.windSpeedUnit))
+        }
         add(
             DetailTile(
                 icon = if (windDirection != null) Icons.Rounded.Navigation else Icons.Rounded.Air,
                 label = stringResource(R.string.home_wind),
                 value = UnitFormat.windSpeed(context, windKmh, settings.windSpeedUnit),
-                supporting = windDirection?.let { directions[compassIndex(it, directions.size)] },
+                supporting = listOfNotNull(windDirText, windGustsText).joinToString(" · ").ifEmpty { null },
                 // The arrow points where the wind blows to, opposite to where it comes from
                 iconRotation = windDirection?.let { (it.toFloat() + 180f) % 360f } ?: 0f
             )
@@ -86,7 +91,10 @@ internal fun buildDetailTiles(
                 DetailTile(
                     icon = Icons.Rounded.WaterDrop,
                     label = stringResource(R.string.home_humidity),
-                    value = stringResource(R.string.widget_precip_chance, humidity)
+                    value = stringResource(R.string.widget_precip_chance, humidity),
+                    supporting = dewPointCelsius?.let {
+                        stringResource(R.string.home_dew_point, UnitFormat.temperature(it, settings.temperatureUnit))
+                    }
                 )
             )
         }
@@ -128,11 +136,14 @@ internal fun buildDetailTiles(
                 value = stringResource(R.string.widget_precip_chance, cloudCover.coerceIn(0, 100))
             )
         )
-        if (sunrise != null) {
-            add(DetailTile(Icons.Rounded.WbSunny, stringResource(R.string.home_sunrise), sunrise))
-        }
-        if (sunset != null) {
-            add(DetailTile(Icons.Rounded.WbTwilight, stringResource(R.string.home_sunset), sunset))
+        if (visibilityMeters != null) {
+            add(
+                DetailTile(
+                    icon = Icons.Rounded.Visibility,
+                    label = stringResource(R.string.home_visibility),
+                    value = UnitFormat.visibility(context, visibilityMeters, settings.windSpeedUnit)
+                )
+            )
         }
     }
 }

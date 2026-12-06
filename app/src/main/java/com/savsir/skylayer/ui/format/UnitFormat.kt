@@ -41,6 +41,16 @@ internal object UnitFormat {
         }
     }
 
+    fun visibility(context: Context, meters: Double, windUnit: WindSpeedUnit): String {
+        val (value, res) = if (windUnit == WindSpeedUnit.MPH) {
+            meters / 1609.344 to R.string.unit_distance_mi
+        } else {
+            meters / 1000.0 to R.string.unit_distance_km
+        }
+        val decimals = if (value < 10.0) 1 else 0
+        return context.getString(res, number(context, value, decimals))
+    }
+
     private fun number(context: Context, value: Double, decimals: Int): String =
         String.format(context.resources.configuration.locales[0], "%.${decimals}f", value)
 }

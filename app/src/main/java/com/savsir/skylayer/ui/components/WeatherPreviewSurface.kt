@@ -49,6 +49,7 @@ fun WeatherPreviewSurface(
     wallpaperStorage: WallpaperStorage,
     modifier: Modifier = Modifier,
     isThrottled: Boolean = false,
+    isVisible: Boolean = true,
     onTransformCommitted: (scale: Float, offsetX: Float, offsetY: Float) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -89,6 +90,7 @@ fun WeatherPreviewSurface(
     var hasPendingEdit by remember(snapshot.config.wallpaperVersion) {
         mutableStateOf(false)
     }
+    val currentIsVisible by rememberUpdatedState(isVisible)
 
     LaunchedEffect(snapshot) {
         renderer.updateSnapshot(snapshot)
@@ -99,7 +101,7 @@ fun WeatherPreviewSurface(
             renderer.clearLiveTransformOverride()
         }
         markActivity()
-        frameTick++
+        if (currentIsVisible) frameTick++
     }
 
     LaunchedEffect(liveScale, liveOffsetX, liveOffsetY, hasPendingEdit) {
@@ -120,7 +122,7 @@ fun WeatherPreviewSurface(
     LaunchedEffect(renderer, isThrottled, thermalLevel) {
         renderer.setPerformanceHints(isThrottled, thermalLevel)
         markActivity()
-        frameTick++
+        if (currentIsVisible) frameTick++
     }
 
     val currentIsThrottled by rememberUpdatedState(isThrottled)
@@ -134,6 +136,12 @@ fun WeatherPreviewSurface(
             lastActivityNs.set(System.nanoTime())
             var lastRenderedNanos = 0L
             while (isActive) {
+                if (!currentIsVisible) {
+                    snapshotFlow { currentIsVisible }.first { it }
+                    lastActivityNs.set(System.nanoTime())
+                    lastRenderedNanos = 0L
+                    continue
+                }
                 if (!currentHasPendingEdit &&
                     System.nanoTime() - lastActivityNs.get() > PREVIEW_IDLE_PAUSE_NS
                 ) {

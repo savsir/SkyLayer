@@ -16,6 +16,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -24,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
+import com.savsir.skylayer.domain.model.DailyForecast
 import com.savsir.skylayer.domain.model.DataFreshness
 import com.savsir.skylayer.domain.model.SkyPalette
 import com.savsir.skylayer.domain.model.UserSettings
@@ -66,6 +71,13 @@ internal fun WeatherPage(
     val formats = rememberFormats(zone)
     val currentHour = forecast?.hoursFrom(nowMillis, 1)?.firstOrNull()?.takeIf { it.timeMillis <= nowMillis }
     val today = forecast?.dayAt(nowMillis)
+    val apparentTemp = weather.apparentTemperatureCelsius ?: currentHour?.apparentTemperatureCelsius
+    val humidity = weather.relativeHumidityPercent ?: currentHour?.relativeHumidityPercent
+    val pressure = weather.pressureHpa ?: currentHour?.pressureHpa
+    val windGusts = weather.windGustsKmh ?: currentHour?.windGustsKmh
+    val dewPoint = weather.dewPointCelsius ?: currentHour?.dewPointCelsius
+    val visibility = weather.visibilityMeters ?: currentHour?.visibilityMeters
+    var selectedDay by remember { mutableStateOf<DailyForecast?>(null) }
 
     val pullState = rememberPullToRefreshState()
 
@@ -117,7 +129,7 @@ internal fun WeatherPage(
                             UnitFormat.temperature(it.minCelsius, unit)
                         )
                     },
-                    feelsLike = currentHour?.apparentTemperatureCelsius?.let {
+                    feelsLike = apparentTemp?.let {
                         stringResource(R.string.home_feels_like, UnitFormat.temperature(it, unit))
                     },
                     isStale = freshness != DataFreshness.FRESH
@@ -138,7 +150,7 @@ internal fun WeatherPage(
                         nowMillis = nowMillis,
                         liveEffect = effect.takeIf { hasWeather },
                         liveTemperature = weather.temperatureCelsius.takeIf { hasWeather },
-                        unit = unit,
+                        settings = settings,
                         formats = formats
                     )
                 }
@@ -152,7 +164,8 @@ internal fun WeatherPage(
                         liveEffect = effect.takeIf { hasWeather },
                         liveTemperature = weather.temperatureCelsius.takeIf { hasWeather },
                         unit = unit,
-                        formats = formats
+                        formats = formats,
+                        onDayClick = { selectedDay = it }
                     )
                 }
             } else if (hasWeather) {
@@ -171,15 +184,22 @@ internal fun WeatherPage(
                         settings = settings,
                         windKmh = weather.windSpeedKmh,
                         windDirection = weather.windDirectionDegrees,
-                        humidity = currentHour?.relativeHumidityPercent,
+                        windGustsKmh = windGusts,
+                        humidity = humidity,
+                        dewPointCelsius = dewPoint,
                         uvIndex = currentHour?.uvIndex,
                         precipitationToday = today?.precipitationProbabilityMax,
                         precipitationSumToday = today?.precipitationSumMm,
-                        pressureHpa = currentHour?.pressureHpa,
+                        pressureHpa = pressure,
                         cloudCover = weather.cloudCoverPercent,
-                        sunrise = weather.sunriseEpochMillis?.let { formats.time(it) },
-                        sunset = weather.sunsetEpochMillis?.let { formats.time(it) }
+                        visibilityMeters = visibility
                     )
+                )
+                SunMoonRow(
+                    weather = weather,
+                    nowMillis = nowMillis,
+                    formats = formats,
+                    zone = zone
                 )
                 forecast?.airQuality?.takeIf { it.europeanAqi != null }?.let { air ->
                     AirQualityCard(air = air)
@@ -188,6 +208,20 @@ internal fun WeatherPage(
 
             footer()
         }
+    }
+
+    selectedDay?.let { day ->
+        val dayHours = forecast?.hourly?.filter {
+            it.timeMillis >= day.startMillis && it.timeMillis < day.startMillis + WeatherForecast.DAY_MS
+        }.orEmpty()
+        DayDetailBottomSheet(
+            day = day,
+            dayHours = dayHours,
+            settings = settings,
+            formats = formats,
+            nowMillis = nowMillis,
+            onDismiss = { selectedDay = null }
+        )
     }
 }
 
