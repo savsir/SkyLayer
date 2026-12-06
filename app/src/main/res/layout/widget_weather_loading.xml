@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Shown until the widget's first drawing (e.g. right after an app update): a still pill, no spinner -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_loading_background">
@@ -11,5 +12,6 @@
         android:layout_gravity="center"
         android:importantForAccessibility="no"
         android:src="@drawable/ic_widget_cloudy"
-        android:tint="@color/widget_on_container" />
+        android:tint="@color/widget_on_container"
+        tools:ignore="UseAppTint" />
 </FrameLayout>

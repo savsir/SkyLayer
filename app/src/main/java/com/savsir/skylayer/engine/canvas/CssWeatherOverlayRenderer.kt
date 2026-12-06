@@ -3296,8 +3296,8 @@ class CssWeatherOverlayRenderer(
         private const val RAIN_SPLASH_GLOW_END = 0.35f
         /** Splash brightness relative to the streak that caused it. */
         private const val RAIN_SPLASH_ALPHA = 1.25f
-        private val RAIN_SPLASH_DAY_COLOR = Color.rgb(236, 244, 255)
-        private val RAIN_SPLASH_NIGHT_COLOR = Color.rgb(176, 192, 224)
+        private const val RAIN_SPLASH_DAY_COLOR = 0xFFECF4FF.toInt()
+        private const val RAIN_SPLASH_NIGHT_COLOR = 0xFFB0C0E0.toInt()
         internal const val MAX_GLASS_DROPS = 48
         private const val GLASS_DROP_SHAPES = 6
 
@@ -3429,11 +3429,11 @@ class CssWeatherOverlayRenderer(
         private const val MOON_DARK_ALPHA = 0.42f
 
         /** Light navy-black veil over the user's wallpaper at night (alpha 41/255 ≈ 16%). */
-        val NIGHT_DIM_COLOR: Int = Color.argb(41, 6, 10, 24)
+        const val NIGHT_DIM_COLOR: Int = 0x29060A18
         /** Warm amber veil of the golden hour (≈ 11%): warms and slightly lifts the image. */
-        val GOLDEN_TINT_COLOR: Int = Color.argb(28, 255, 156, 72)
+        const val GOLDEN_TINT_COLOR: Int = 0x1CFF9C48
         /** Cool blue veil of the blue hour (≈ 14%): between day and the night dim. */
-        val TWILIGHT_TINT_COLOR: Int = Color.argb(36, 40, 50, 110)
+        const val TWILIGHT_TINT_COLOR: Int = 0x2428326E
 
         /** Veil over the wallpaper for [phase]; part of the clip and still-frame keys. */
         fun lightTintColor(phase: DaylightPhase): Int = when (phase) {

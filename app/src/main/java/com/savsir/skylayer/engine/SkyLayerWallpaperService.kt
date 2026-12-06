@@ -142,7 +142,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             thermalJob = scope.launch {
                 appContainer.thermalMonitor.level.collect { level ->
                     canvasEngine.setThermalLevel(level)
-                    videoPresenter?.setThermalLevel(level)
+                    withVideoPresenter { setThermalLevel(level) }
                 }
             }
             if (!isPreview) {
@@ -188,7 +188,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                         lastEffectDuration != snapshot.settings.effectDuration
                     lastEffectDuration = snapshot.settings.effectDuration
                     renderer.updateSnapshot(snapshot)
-                    videoPresenter?.updateSnapshot(snapshot)
+                    withVideoPresenter { updateSnapshot(snapshot) }
                     refreshWallpaperColors(snapshot)
                     if (durationChanged) {
                         val action = coordinator.onDurationSettingChanged(
@@ -221,7 +221,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                         ).min()
                         delay((nextChange - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
                         canvasEngine.requestRender()
-                        videoPresenter?.onClockChanged()
+                        withVideoPresenter { onClockChanged() }
                     }
                 }
             }
@@ -322,7 +322,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             surfaceWidth = width
             surfaceHeight = height
             val presenter = videoPresenter
-            if (presenter != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && presenter != null) {
                 presenter.onSurfaceChanged(holder, width, height)
             } else if (sameHolder) {
                 canvasEngine.onSurfaceSizeChanged(width, height)
@@ -334,7 +334,7 @@ class SkyLayerWallpaperService : WallpaperService() {
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             super.onSurfaceRedrawNeeded(holder)
             val presenter = videoPresenter
-            if (presenter != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && presenter != null) {
                 presenter.onSurfaceRedrawNeeded()
             } else if (holder !== currentHolder) {
                 currentHolder = holder
@@ -348,7 +348,7 @@ class SkyLayerWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
             currentHolder = null
-            videoPresenter?.onSurfaceDestroyed()
+            withVideoPresenter { onSurfaceDestroyed() }
             canvasEngine.onSurfaceDestroyed()
         }
 
@@ -368,7 +368,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             if (visible) {
                 refreshPowerSaveState()
             }
-            videoPresenter?.setVisible(visible)
+            withVideoPresenter { setVisible(visible) }
             canvasEngine.setVisible(visible)
         }
 
@@ -380,7 +380,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             colorsJob?.cancel()
             appContainer.thermalMonitor.release()
             scope.cancel()
-            videoPresenter?.release()
+            withVideoPresenter { release() }
             videoPresenter = null
             canvasEngine.release()
             super.onDestroy()
@@ -393,7 +393,9 @@ class SkyLayerWallpaperService : WallpaperService() {
         private fun fallBackToLiveRendering() {
             val presenter = videoPresenter ?: return
             videoPresenter = null
-            presenter.release()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                presenter.release()
+            }
             canvasEngine.start()
             val holder = currentHolder
             if (holder != null) {
@@ -406,7 +408,7 @@ class SkyLayerWallpaperService : WallpaperService() {
 
         private fun applyEffectAction(action: EffectAction) {
             val presenter = videoPresenter
-            if (presenter != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && presenter != null) {
                 when (action) {
                     EffectAction.START -> presenter.startEffects()
                     EffectAction.STOP -> presenter.stopEffects()
@@ -479,7 +481,14 @@ class SkyLayerWallpaperService : WallpaperService() {
             val isPowerSave = powerManager?.isPowerSaveMode == true
             val lowPower = batteryAdaptiveEnabled && isPowerSave
             canvasEngine.setLowPowerMode(lowPower)
-            videoPresenter?.setLowPowerMode(lowPower)
+            withVideoPresenter { setLowPowerMode(lowPower) }
+        }
+
+        /** [videoPresenter] is only created when SDK_INT >= Q; guard every call so lint honors the invariant. */
+        private fun withVideoPresenter(block: VideoWallpaperPresenter.() -> Unit) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                videoPresenter?.block()
+            }
         }
     }
 
