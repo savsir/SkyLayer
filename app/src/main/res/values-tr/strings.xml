@@ -178,6 +178,12 @@
     <string name="widget_today">Bugün</string>
     <string name="widget_now">Şimdi</string>
     <string name="widget_no_data">SkyLayer\'ı aç</string>
+    <string name="widget_config_title">Widget konumu</string>
+    <string name="widget_config_subtitle">Bu widget\'ın göstereceği konumu seç</string>
+    <string name="widget_config_current_location">Mevcut konum</string>
+    <string name="widget_config_current_desc">Cihaz konumunu ya da sabit şehri izler</string>
+    <string name="widget_config_save">Kaydet</string>
+    <string name="widget_outdated">Eski veri</string>
 
     <!-- Hava durumu ekranı (ana ekran) -->
     <string name="home_back">Geri</string>
@@ -243,6 +249,39 @@
     <string name="unit_precip_mm">%1$s mm</string>
     <string name="unit_precip_inch">%1$s inç</string>
     <string name="home_pressure">Basınç</string>
+    <string name="home_visibility">Görüş mesafesi</string>
+    <string name="unit_distance_km">%1$s km</string>
+    <string name="unit_distance_mi">%1$s mil</string>
+    <string name="home_dew_point">Çiy noktası %1$s</string>
+    <string name="home_wind_gusts">Hamle %1$s</string>
+    <string name="home_sun_title">Güneş</string>
+    <string name="home_daylight_duration">%1$dsa %2$ddk</string>
+    <string name="home_daylight_left">%1$s kaldı</string>
+    <string name="home_night_until_sunrise">Gün doğumuna %1$s</string>
+    <string name="home_moon_title">Ay</string>
+    <string name="home_moon_illumination">%%%1$d aydınlık</string>
+    <string name="home_sky_meteor_shower">Bu gece meteor yağmuru</string>
+    <string name="home_sky_lunar_eclipse">Tam ay tutulması</string>
+    <string-array name="home_moon_phases">
+        <item>Yeni Ay</item>
+        <item>Hilal (Büyüyen)</item>
+        <item>İlk Dördün</item>
+        <item>Şişkin Ay (Büyüyen)</item>
+        <item>Dolunay</item>
+        <item>Şişkin Ay (Küçülen)</item>
+        <item>Son Dördün</item>
+        <item>Hilal (Küçülen)</item>
+    </string-array>
+    <string name="home_hourly_metric_temp">Sıcaklık</string>
+    <string name="home_hourly_metric_precip">Yağış</string>
+    <string name="home_hourly_metric_wind">Rüzgâr</string>
+    <string name="home_hourly_metric_uv">UV</string>
+    <string name="home_day_detail_hourly">Saatlik görünüm</string>
+    <string name="home_day_detail_precip_total">Toplam yağış</string>
+    <string name="home_day_detail_precip_hours">Yağış süresi</string>
+    <string name="home_day_detail_precip_hours_value">%1$.0f sa</string>
+    <string name="home_day_detail_uv_max">En yüksek UV</string>
+    <string name="home_day_detail_wind_max">En yüksek rüzgâr</string>
     <string name="settings_unit_wind_title">Rüzgâr</string>
     <string name="settings_unit_pressure_title">Basınç</string>
     <string name="settings_unit_precip_title">Yağış</string>
@@ -254,6 +293,9 @@
     <string name="places_full">En fazla 10 konum kaydedebilirsin</string>
     <string name="places_add_title">Konum ekle</string>
     <string name="places_remove">%1$s konumunu kaldır</string>
+    <string name="places_added">Konum eklendi</string>
+    <string name="places_move_up">%1$s konumunu yukarı taşı</string>
+    <string name="places_move_down">%1$s konumunu aşağı taşı</string>
 
     <!-- Hava uyarıları -->
     <string name="notification_channel_alerts">Hava uyarıları</string>
@@ -267,6 +309,10 @@
     <string name="alert_high_uv_body">Bugün UV indeksi %1$d seviyesine çıkacak</string>
     <string name="alert_poor_air_title">Kötü hava kalitesi</string>
     <string name="alert_poor_air_body">Avrupa AQI %1$d</string>
+    <string name="alert_strong_wind_title">Şiddetli rüzgâr</string>
+    <string name="alert_strong_wind_body">%2$s civarında %1$s rüzgâr bekleniyor</string>
+    <string name="alert_test_title">SkyLayer test uyarısı</string>
+    <string name="alert_test_body">Hava durumu uyarıları çalışıyor ve burada görünecek.</string>
     <string name="notification_channel_daily_summary">Günlük özet</string>
     <string name="daily_summary_title">Bugün: %1$s / %2$s</string>
     <string name="daily_summary_title_place">%1$s, bugün: %2$s / %3$s</string>
@@ -278,7 +324,22 @@
     <string name="settings_daily_summary_time">Saat</string>
     <string name="settings_daily_summary_desc">Seçtiğin saatte mevcut konum için bugünün en yüksek ve en düşük sıcaklığını ve yağış ihtimalini gösteren bir bildirim.</string>
     <string name="settings_alerts_title">Uyarılar</string>
-    <string name="settings_alerts_desc">Her arka plan senkronizasyonunda mevcut konum için kontrol edilir. 22:00–07:00 arası uyarı gönderilmez.</string>
+    <string name="settings_alerts_desc">Her arka plan senkronizasyonunda mevcut konum için kontrol edilir.</string>
+    <string name="settings_alerts_quiet_section">Sessiz saatler</string>
+    <string name="settings_alerts_quiet_enabled">Belirtilen saatlerde uyarı gönderme</string>
+    <string name="settings_alerts_quiet_start">Başlangıç</string>
+    <string name="settings_alerts_quiet_end">Bitiş</string>
+    <string name="settings_alerts_thresholds_section">Uyarı eşikleri</string>
+    <string name="settings_alerts_thresholds_reset">Eşikleri sıfırla</string>
+    <string name="settings_alerts_threshold_rain">Yağış ihtimali: %%%1$d</string>
+    <string name="settings_alerts_threshold_frost">Don eşiği: %1$s ve altı</string>
+    <string name="settings_alerts_threshold_heat">Sıcaklık eşiği: %1$s ve üstü</string>
+    <string name="settings_alerts_threshold_uv">UV indeksi: %1$d ve üstü</string>
+    <string name="settings_alerts_threshold_aqi">Avrupa AQI: %1$d üstü</string>
+    <string name="settings_alerts_threshold_wind">Rüzgâr hızı: %1$s ve üstü</string>
+    <string name="settings_alerts_test_title">Test bildirimi gönder</string>
+    <string name="settings_alerts_test_desc">Hava uyarılarının nasıl göründüğünü dene</string>
+    <string name="settings_alerts_test_sent">Test bildirimi gönderildi</string>
     <string name="settings_alerts_blocked">SkyLayer bildirimleri kapalı</string>
     <string name="settings_alerts_open_settings">Ayarları aç</string>
     <string name="sheet_privacy_title">Gizlilik</string>
