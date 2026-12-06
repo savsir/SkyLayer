@@ -1,5 +1,7 @@
 # SkyLayer
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 An Android weather app built with Jetpack Compose and Material 3 Expressive. Its home screen shows the current weather, the next 24 hours, a 7-day forecast and details (wind, humidity, UV, sunrise/sunset). It also ships a Live Wallpaper (`WallpaperService`) that overlays animated weather effects and optional foreground subject depth onto your chosen wallpaper, set up in the built-in studio.
 
 ## Features
@@ -73,3 +75,13 @@ No signing keys or API keys are committed to this repository.
    Alternatively, provide the `SIGNING_STORE_FILE`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, and `SIGNING_KEY_PASSWORD` environment variables (useful for CI/CD).
 3. Build the release bundle or APK from Android Studio (or Gradle `:app:bundleRelease` / `:app:assembleRelease`).
    - If no signing configuration is provided, release builds fall back to the local `debug` keystore so contributors can compile and run the `release` variant on a device freely (not suitable for store distribution).
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Please open an issue first for larger changes so we can agree on the approach. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat`, `fix`, `refactor`, `chore`, …).
+
+## License
+
+SkyLayer is released under the [MIT License](LICENSE).
+
+Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) and, if you choose it, [OpenWeatherMap](https://openweathermap.org/). Their data and APIs are covered by their own terms, not by this license. Google ML Kit and Google Play services are distributed under Google's own terms.
