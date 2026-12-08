@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.ButtonGroup
@@ -59,7 +61,8 @@ fun LocationBottomSheet(
     onSelectCity: (CitySearchResult) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val localeTag = LocalConfiguration.current.locales[0]?.toLanguageTag() ?: "en"
+    val locales = LocalConfiguration.current.locales
+    val localeTag = if (!locales.isEmpty) locales[0].toLanguageTag() else "en"
     var selectedMode by remember(settings.locationMode) { mutableStateOf(settings.locationMode) }
     val context = LocalContext.current
     val backgroundOptionLabel = remember(localeTag) { backgroundLocationOptionLabel(context) }
@@ -73,6 +76,7 @@ fun LocationBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),

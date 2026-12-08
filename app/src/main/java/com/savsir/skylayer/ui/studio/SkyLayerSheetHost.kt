@@ -72,10 +72,10 @@ fun SkyLayerSheetHost(
         utcOffsetSeconds = utcOffsetSeconds
     )
 
-    LaunchedEffect(transient.transientMessageRes) {
-        val msgRes = transient.transientMessageRes ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(resources.getString(msgRes))
-        viewModel.clearMessage()
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { msgRes ->
+            snackbarHostState.showSnackbar(resources.getString(msgRes))
+        }
     }
 
     when (transient.activeSheet) {
@@ -163,7 +163,6 @@ fun SkyLayerSheetHost(
         SettingsScreen(
             settings = snapshot.settings,
             config = snapshot.config,
-            snackbarHostState = snackbarHostState,
             onBack = { viewModel.closeSheet() },
             onLanguageChanged = { viewModel.setLanguage(it) },
             onProviderChanged = { viewModel.setProvider(it) },

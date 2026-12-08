@@ -32,11 +32,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The looping preview freezes after this long without any interaction, so it cannot heat the device. */
@@ -90,11 +92,21 @@ fun WeatherPreviewSurface(
     var hasPendingEdit by remember(snapshot.config.wallpaperVersion) {
         mutableStateOf(false)
     }
+    var committedTransform by remember(snapshot.config.wallpaperVersion) {
+        mutableStateOf<Triple<Float, Float, Float>?>(null)
+    }
     val currentIsVisible by rememberUpdatedState(isVisible)
+    val currentSnapshot by rememberUpdatedState(snapshot)
+    val currentOnTransformCommitted by rememberUpdatedState(onTransformCommitted)
 
     LaunchedEffect(snapshot) {
         renderer.updateSnapshot(snapshot)
-        if (!hasPendingEdit) {
+        val committed = committedTransform
+        if (committed != null && committed.matchesConfig(snapshot.config)) {
+            committedTransform = null
+            hasPendingEdit = false
+        }
+        if (!hasPendingEdit && committedTransform == null) {
             liveScale = snapshot.config.wallpaperScale
             liveOffsetX = snapshot.config.wallpaperOffsetX
             liveOffsetY = snapshot.config.wallpaperOffsetY
@@ -107,8 +119,24 @@ fun WeatherPreviewSurface(
     LaunchedEffect(liveScale, liveOffsetX, liveOffsetY, hasPendingEdit) {
         if (!hasPendingEdit) return@LaunchedEffect
         delay(120L)
-        onTransformCommitted(liveScale, liveOffsetX, liveOffsetY)
-        hasPendingEdit = false
+        val target = Triple(liveScale, liveOffsetX, liveOffsetY)
+        committedTransform = target
+        currentOnTransformCommitted(target.first, target.second, target.third)
+    }
+
+    LaunchedEffect(committedTransform) {
+        val target = committedTransform ?: return@LaunchedEffect
+        delay(1_000L)
+        if (committedTransform == target) {
+            committedTransform = null
+            hasPendingEdit = false
+            val cfg = currentSnapshot.config
+            liveScale = cfg.wallpaperScale
+            liveOffsetX = cfg.wallpaperOffsetX
+            liveOffsetY = cfg.wallpaperOffsetY
+            renderer.clearLiveTransformOverride()
+            if (currentIsVisible) frameTick++
+        }
     }
 
     val thermalMonitor = remember(context) {
@@ -191,13 +219,17 @@ fun WeatherPreviewSurface(
                 if (!hasWallpaper) return@pointerInput
                 detectTapGestures(
                     onDoubleTap = {
-                        liveScale = 1f
+                        val resetScale = CssWeatherOverlayRenderer.MIN_WALLPAPER_SCALE
+                        liveScale = resetScale
                         liveOffsetX = 0f
                         liveOffsetY = 0f
-                        hasPendingEdit = false
-                        renderer.setLiveTransformOverride(1f, 0f, 0f)
+                        val target = Triple(resetScale, 0f, 0f)
+                        val alreadyMatches = target.matchesConfig(currentSnapshot.config)
+                        hasPendingEdit = !alreadyMatches
+                        committedTransform = if (alreadyMatches) null else target
+                        renderer.setLiveTransformOverride(resetScale, 0f, 0f)
                         frameTick++
-                        onTransformCommitted(1f, 0f, 0f)
+                        currentOnTransformCommitted(resetScale, 0f, 0f)
                     }
                 )
             }
@@ -233,6 +265,7 @@ fun WeatherPreviewSurface(
                     liveScale = newScale
                     liveOffsetX = clampedX
                     liveOffsetY = clampedY
+                    committedTransform = null
                     hasPendingEdit = true
                     renderer.setLiveTransformOverride(newScale, clampedX, clampedY)
                 }
@@ -250,3 +283,8 @@ fun WeatherPreviewSurface(
         }
     }
 }
+
+private fun Triple<Float, Float, Float>.matchesConfig(config: WallpaperConfig): Boolean =
+    abs(first - config.wallpaperScale) < 0.001f &&
+        abs(second - config.wallpaperOffsetX) < 0.001f &&
+        abs(third - config.wallpaperOffsetY) < 0.001f

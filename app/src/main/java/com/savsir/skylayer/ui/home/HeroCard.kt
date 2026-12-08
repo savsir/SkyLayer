@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material3.Button
@@ -41,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.savsir.skylayer.R
@@ -99,12 +101,18 @@ internal fun HeroCard(
                     text = temperature,
                     style = TextStyle(
                         fontSize = 104.sp,
-                        lineHeight = 104.sp,
                         fontWeight = FontWeight.Normal,
                         letterSpacing = (-4).sp
                     ),
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = 44.sp,
+                        maxFontSize = 104.sp,
+                        stepSize = 2.sp
+                    ),
                     modifier = Modifier.weight(1f),
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Box(
                     modifier = Modifier

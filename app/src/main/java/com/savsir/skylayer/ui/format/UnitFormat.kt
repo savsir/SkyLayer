@@ -7,6 +7,7 @@ import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
 import com.savsir.skylayer.domain.model.UnitConversions
 import com.savsir.skylayer.domain.model.WindSpeedUnit
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Turns metric readings into display text in the user's units, with the unit label from the string resources. */
@@ -51,6 +52,9 @@ internal object UnitFormat {
         return context.getString(res, number(context, value, decimals))
     }
 
-    private fun number(context: Context, value: Double, decimals: Int): String =
-        String.format(context.resources.configuration.locales[0], "%.${decimals}f", value)
+    private fun number(context: Context, value: Double, decimals: Int): String {
+        val locales = context.resources.configuration.locales
+        val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        return String.format(locale, "%.${decimals}f", value)
+    }
 }

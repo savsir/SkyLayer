@@ -77,8 +77,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -127,6 +125,7 @@ import com.savsir.skylayer.ui.sheets.PrivacyBottomSheet
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
@@ -154,7 +153,6 @@ private enum class QuietTimeTarget { START, END }
 fun SettingsScreen(
     settings: UserSettings,
     config: WallpaperConfig,
-    snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onLanguageChanged: (AppLanguage) -> Unit,
     onProviderChanged: (WeatherProviderType) -> Unit,
@@ -255,7 +253,6 @@ fun SettingsScreen(
     ) { page ->
         SettingsPageScaffold(
             title = stringResource(page?.titleRes ?: R.string.sheet_settings_title),
-            snackbarHostState = snackbarHostState,
             onBack = { if (page != null) backToList() else onBack() }
         ) {
             when (page) {
@@ -532,7 +529,6 @@ fun SettingsScreen(
 @Composable
 private fun SettingsPageScaffold(
     title: String,
-    snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -541,7 +537,6 @@ private fun SettingsPageScaffold(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             LargeTopAppBar(
                 title = { Text(text = title) },
@@ -839,10 +834,10 @@ private fun WindUnitItem(unit: WindSpeedUnit, onChange: (WindSpeedUnit) -> Unit)
     ChoiceItem(icon = Icons.Rounded.Air, title = stringResource(R.string.settings_unit_wind_title)) {
         SegmentedChoice(
             options = listOf(
-                WindSpeedUnit.KMH to "km/h",
-                WindSpeedUnit.MS to "m/s",
-                WindSpeedUnit.MPH to "mph",
-                WindSpeedUnit.KNOTS to "kn"
+                WindSpeedUnit.KMH to stringResource(R.string.settings_unit_wind_kmh),
+                WindSpeedUnit.MS to stringResource(R.string.settings_unit_wind_ms),
+                WindSpeedUnit.MPH to stringResource(R.string.settings_unit_wind_mph),
+                WindSpeedUnit.KNOTS to stringResource(R.string.settings_unit_wind_kt)
             ),
             selected = unit,
             onSelect = onChange
@@ -855,9 +850,9 @@ private fun PressureUnitItem(unit: PressureUnit, onChange: (PressureUnit) -> Uni
     ChoiceItem(icon = Icons.Rounded.Speed, title = stringResource(R.string.settings_unit_pressure_title)) {
         SegmentedChoice(
             options = listOf(
-                PressureUnit.HPA to "hPa",
-                PressureUnit.MMHG to "mmHg",
-                PressureUnit.INHG to "inHg"
+                PressureUnit.HPA to stringResource(R.string.settings_unit_pressure_hpa),
+                PressureUnit.MMHG to stringResource(R.string.settings_unit_pressure_mmhg),
+                PressureUnit.INHG to stringResource(R.string.settings_unit_pressure_inhg)
             ),
             selected = unit,
             onSelect = onChange
@@ -870,8 +865,8 @@ private fun PrecipitationUnitItem(unit: PrecipitationUnit, onChange: (Precipitat
     ChoiceItem(icon = Icons.Rounded.WaterDrop, title = stringResource(R.string.settings_unit_precip_title)) {
         SegmentedChoice(
             options = listOf(
-                PrecipitationUnit.MM to "mm",
-                PrecipitationUnit.INCH to "in"
+                PrecipitationUnit.MM to stringResource(R.string.settings_unit_precip_mm),
+                PrecipitationUnit.INCH to stringResource(R.string.settings_unit_precip_in)
             ),
             selected = unit,
             onSelect = onChange
@@ -1049,7 +1044,8 @@ private fun ThresholdSlider(
 
 private fun formatMinutesOfDay(context: Context, minutes: Int): String {
     val pattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
-    val locale = context.resources.configuration.locales[0]
+    val locales = context.resources.configuration.locales
+    val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
     return LocalTime.of((minutes / 60).coerceIn(0, 23), (minutes % 60).coerceIn(0, 59))
         .format(DateTimeFormatter.ofPattern(pattern, locale))
 }
@@ -1071,7 +1067,11 @@ private fun TimePickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = title) },
-        text = { TimePicker(state = state) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                TimePicker(state = state)
+            }
+        },
         confirmButton = {
             TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) {
                 Text(text = stringResource(android.R.string.ok))

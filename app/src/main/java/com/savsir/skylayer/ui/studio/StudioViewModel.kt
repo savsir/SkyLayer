@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.savsir.skylayer.R
 import com.savsir.skylayer.SkyLayerApp
+import com.savsir.skylayer.data.local.StoredWallpaperResult
 import com.savsir.skylayer.domain.model.AlertThresholds
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.CitySearchResult
@@ -22,6 +23,7 @@ import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.PrecipitationUnit
 import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
+import com.savsir.skylayer.domain.model.WallpaperConfig
 import com.savsir.skylayer.domain.model.WindSpeedUnit
 import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherEffectType
@@ -29,23 +31,31 @@ import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.ForecastModel
 import com.savsir.skylayer.domain.model.ModelComparison
+import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
 import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
+import com.savsir.skylayer.segmentation.SegmentationOutcome
 import com.savsir.skylayer.worker.DailySummaryWorker
 import com.savsir.skylayer.worker.WeatherSyncWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 enum class StudioSheet {
     EFFECTS,
@@ -65,7 +75,6 @@ data class StudioTransientState(
     val hasLocationPermission: Boolean = false,
     val hasBackgroundLocationPermission: Boolean = false,
     val activeSheet: StudioSheet? = null,
-    @param:StringRes val transientMessageRes: Int? = null,
     val cityQuery: String = "",
     val cityResults: List<CitySearchResult> = emptyList(),
     val isSearchingCities: Boolean = false,
@@ -113,7 +122,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private var citySearchJob: Job? = null
     private var refreshJob: Job? = null
+    private var wallpaperPickJob: Job? = null
+    private var pendingWallpaperUri: Uri? = null
     private val placeRefreshJobs = mutableMapOf<String, Job>()
+
+    private val _messages = Channel<Int>(Channel.BUFFERED)
+    val messages: Flow<Int> = _messages.receiveAsFlow()
+
+    private fun postMessage(@StringRes resId: Int) {
+        _messages.trySend(resId)
+    }
 
     private val pendingPageRequest = MutableStateFlow<Int?>(null)
 
@@ -183,49 +201,80 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onWallpaperPicked(uri: Uri) {
-        viewModelScope.launch {
-            transientState.update { it.copy(isSegmenting = true, transientMessageRes = null) }
+        if (wallpaperPickJob?.isActive == true) {
+            pendingWallpaperUri = uri
+            return
+        }
+        pendingWallpaperUri = null
+        wallpaperPickJob = viewModelScope.launch {
+            transientState.update { it.copy(isSegmenting = true) }
             val storage = container.wallpaperStorage
-            runCatching {
-                val imported = storage.importWallpaperFromUri(uri)
-                val segmentation = container.subjectSegmenter.extractSubjectMask(imported.bitmap)
-                val maskPath = if (segmentation.hasSubject && segmentation.maskBitmap != null) {
-                    storage.saveSubjectMask(segmentation.maskBitmap)
-                } else {
-                    null
-                }
-                imported.bitmap.recycle()
-                segmentation.maskBitmap?.recycle()
-
-                // The new image and mask become visible together, in one preferences write
-                container.preferences.updateWallpaperAssets(
-                    wallpaperPath = imported.wallpaperPath,
-                    maskPath = maskPath,
-                    hasSubjectMask = maskPath != null,
-                    seedColorInt = imported.seedColorInt
-                )
-                maskPath != null
-            }.also {
-                // Success: drops the previous wallpaper. Failure: drops the half-written import.
-                val config = container.preferences.snapshotFlow.first().config
-                runCatching { storage.deleteUnusedFiles(setOf(config.wallpaperPath, config.maskPath)) }
-            }.onSuccess { hasSubject ->
-                transientState.update {
-                    it.copy(
-                        isSegmenting = false,
-                        transientMessageRes = if (hasSubject) {
-                            R.string.studio_depth_ready
-                        } else {
-                            R.string.studio_depth_no_subject
+            try {
+                var nextUri: Uri? = uri
+                while (nextUri != null) {
+                    val activeUri = nextUri
+                    pendingWallpaperUri = null
+                    var imported: StoredWallpaperResult? = null
+                    var segmentation: SegmentationOutcome? = null
+                    var mlKitInFlight = false
+                    try {
+                        imported = storage.importWallpaperFromUri(activeUri)
+                        if (pendingWallpaperUri != null) {
+                            nextUri = pendingWallpaperUri
+                            continue
                         }
-                    )
+                        mlKitInFlight = true
+                        segmentation = container.subjectSegmenter.extractSubjectMask(imported.bitmap)
+                        mlKitInFlight = false
+                        if (pendingWallpaperUri != null) {
+                            nextUri = pendingWallpaperUri
+                            continue
+                        }
+                        val maskPath = if (segmentation.hasSubject && segmentation.maskBitmap != null) {
+                            storage.saveSubjectMask(segmentation.maskBitmap)
+                        } else {
+                            null
+                        }
+                        // The new image and mask become visible together, in one preferences write
+                        val saved = container.preferences.updateWallpaperAssets(
+                            wallpaperPath = imported.wallpaperPath,
+                            maskPath = maskPath,
+                            hasSubjectMask = maskPath != null,
+                            seedColorInt = imported.seedColorInt
+                        )
+                        if (!saved) throw IOException("Could not save wallpaper preferences")
+                        postMessage(
+                            if (maskPath != null) R.string.studio_depth_ready
+                            else R.string.studio_depth_no_subject
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        if (pendingWallpaperUri == null) {
+                            postMessage(R.string.studio_wallpaper_picker_error)
+                        }
+                    } finally {
+                        // Do not recycle while ML Kit may still read the bitmap after coroutine cancellation
+                        if (!mlKitInFlight) {
+                            imported?.bitmap?.recycle()
+                        }
+                        segmentation?.maskBitmap?.recycle()
+                    }
+                    if (pendingWallpaperUri == null) {
+                        val config = withContext(NonCancellable) {
+                            runCatching { container.preferences.snapshotFlow.first().config }.getOrNull()
+                        }
+                        if (config != null) {
+                            withContext(NonCancellable) {
+                                runCatching { storage.deleteUnusedFiles(setOf(config.wallpaperPath, config.maskPath)) }
+                            }
+                        }
+                    }
+                    nextUri = pendingWallpaperUri
                 }
-            }.onFailure {
-                transientState.update {
-                    it.copy(
-                        isSegmenting = false,
-                        transientMessageRes = R.string.studio_wallpaper_picker_error
-                    )
+            } finally {
+                if (coroutineContext[Job] == wallpaperPickJob) {
+                    transientState.update { it.copy(isSegmenting = false) }
                 }
             }
         }
@@ -244,28 +293,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             ensureActive()
             result
                 .onSuccess { refresh ->
-                    transientState.update {
-                        it.copy(
-                            isRefreshingWeather = false,
-                            transientMessageRes = if (refresh.apiKeyRejected) {
-                                R.string.studio_owm_key_rejected
-                            } else {
-                                it.transientMessageRes
-                            }
-                        )
+                    transientState.update { it.copy(isRefreshingWeather = false) }
+                    if (refresh.apiKeyRejected) {
+                        postMessage(R.string.studio_owm_key_rejected)
                     }
                 }
                 .onFailure {
-                    transientState.update {
-                        it.copy(
-                            isRefreshingWeather = false,
-                            transientMessageRes = if (container.connectivityObserver.isOnlineNow()) {
-                                R.string.studio_weather_error
-                            } else {
-                                R.string.home_offline_refresh_failed
-                            }
-                        )
-                    }
+                    transientState.update { it.copy(isRefreshingWeather = false) }
+                    postMessage(
+                        if (container.connectivityObserver.isOnlineNow()) {
+                            R.string.studio_weather_error
+                        } else {
+                            R.string.home_offline_refresh_failed
+                        }
+                    )
                 }
         }
     }
@@ -276,7 +317,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun applyLockScreenViaShizuku() {
         viewModelScope.launch {
-            transientState.update { it.copy(transientMessageRes = R.string.studio_lock_shizuku_applying) }
+            postMessage(R.string.studio_lock_shizuku_applying)
             val result = withContext(Dispatchers.IO) { ShizukuLockWallpaper.apply(app) }
             if (result is ShizukuLockWallpaper.Result.Success) {
                 ShizukuLockWallpaper.markApplied(app, container.preferences)
@@ -287,9 +328,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ShizukuLockWallpaper.Result.PermissionDenied -> R.string.studio_lock_shizuku_denied
                 is ShizukuLockWallpaper.Result.Failed -> R.string.studio_lock_shizuku_error
             }
+            postMessage(msg)
             transientState.update {
                 it.copy(
-                    transientMessageRes = msg,
                     isLockShizukuEnabled = it.isLockShizukuEnabled ||
                         result is ShizukuLockWallpaper.Result.Success
                 )
@@ -301,9 +342,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun removeLockScreenViaShizuku() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { ShizukuLockWallpaper.remove(app, container.preferences) }
-            transientState.update {
-                it.copy(isLockShizukuEnabled = false, transientMessageRes = R.string.studio_lock_shizuku_removed)
-            }
+            transientState.update { it.copy(isLockShizukuEnabled = false) }
+            postMessage(R.string.studio_lock_shizuku_removed)
         }
     }
 
@@ -347,10 +387,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeSheet() {
         transientState.update { it.copy(activeSheet = null) }
-    }
-
-    fun clearMessage() {
-        transientState.update { it.copy(transientMessageRes = null) }
     }
 
     fun setDepthEnabled(enabled: Boolean) {
@@ -410,7 +446,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             container.preferences.updateConfig {
                 it.copy(
-                    wallpaperScale = scale.coerceIn(1f, 3.5f),
+                    wallpaperScale = scale.coerceIn(
+                        CssWeatherOverlayRenderer.MIN_WALLPAPER_SCALE,
+                        CssWeatherOverlayRenderer.MAX_WALLPAPER_SCALE
+                    ),
                     wallpaperOffsetX = offsetX,
                     wallpaperOffsetY = offsetY
                 )
@@ -419,13 +458,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetTuning() {
+        transientState.update { it.copy(previewTimeOfDayMinutes = null) }
         viewModelScope.launch {
             container.preferences.updateConfig {
                 it.copy(
                     sourceMode = EffectSourceMode.LIVE,
                     previewDaylightMode = PreviewDaylightMode.AUTO,
                     depthEnabled = true,
-                    intensity = 0.72f
+                    intensity = WallpaperConfig().intensity
                 )
             }
         }
@@ -450,7 +490,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             container.preferences.updateSettings { it.copy(forecastModel = model) }
             refreshWeather()
-            container.preferences.savedPlacesFlow.first().forEach { refreshPlace(it.id) }
+            container.preferences.savedPlacesFlow.first().forEach { refreshPlace(it.id, force = true) }
         }
     }
 
@@ -461,7 +501,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun saveOpenWeatherApiKey(apiKey: String) {
         viewModelScope.launch {
             container.preferences.updateSettings { it.copy(openWeatherApiKey = apiKey.trim()) }
-            transientState.update { it.copy(transientMessageRes = R.string.settings_api_key_saved) }
+            postMessage(R.string.settings_api_key_saved)
             refreshWeather()
         }
     }
@@ -552,9 +592,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun sendTestAlert() {
         viewModelScope.launch {
             val settings = container.preferences.snapshotFlow.first().settings
-            container.alertNotifier.showTestNotification(settings)
-            if (container.alertNotifier.canNotify()) {
-                transientState.update { it.copy(transientMessageRes = R.string.settings_alerts_test_sent) }
+            if (container.alertNotifier.showTestNotification(settings)) {
+                postMessage(R.string.settings_alerts_test_sent)
             }
         }
     }
@@ -640,17 +679,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     cityResults = emptyList(),
                     isSearchingCities = false,
                     hasSearchedCities = false,
-                    citySearchFailed = false,
-                    transientMessageRes = R.string.places_added
+                    citySearchFailed = false
                 )
             }
+            postMessage(R.string.places_added)
             refreshPlace(place.id)
-        }
-    }
-
-    fun movePlace(fromIndex: Int, toIndex: Int) {
-        viewModelScope.launch {
-            container.preferences.updateSavedPlaces { SavedPlaces.move(it, fromIndex, toIndex) }
         }
     }
 
@@ -696,8 +729,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
      * Fetches a saved place's weather into the places cache; the wallpaper and the widgets keep
      * following the current location. A refresh already running for the place is left to finish.
      */
-    fun refreshPlace(id: String) {
-        if (placeRefreshJobs[id]?.isActive == true) return
+    fun refreshPlace(id: String, force: Boolean = false) {
+        if (!force && placeRefreshJobs[id]?.isActive == true) return
+        placeRefreshJobs[id]?.cancel()
         placeRefreshJobs[id] = viewModelScope.launch {
             val place = container.preferences.savedPlacesFlow.first().firstOrNull { it.id == id }
                 ?: return@launch
@@ -706,18 +740,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val result = container.weatherRepository.refreshPlace(place)
                 ensureActive()
                 if (result.isFailure) {
-                    transientState.update {
-                        it.copy(
-                            transientMessageRes = if (container.connectivityObserver.isOnlineNow()) {
-                                R.string.studio_weather_error
-                            } else {
-                                R.string.home_offline_refresh_failed
-                            }
-                        )
-                    }
+                    postMessage(
+                        if (container.connectivityObserver.isOnlineNow()) {
+                            R.string.studio_weather_error
+                        } else {
+                            R.string.home_offline_refresh_failed
+                        }
+                    )
                 }
             } finally {
-                transientState.update { it.copy(refreshingPlaceIds = it.refreshingPlaceIds - id) }
+                if (coroutineContext[Job] == placeRefreshJobs[id]) {
+                    transientState.update { it.copy(refreshingPlaceIds = it.refreshingPlaceIds - id) }
+                }
             }
         }
     }

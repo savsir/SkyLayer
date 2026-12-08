@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
@@ -52,8 +53,6 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
@@ -61,9 +60,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,11 +74,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.savsir.skylayer.R
 import com.savsir.skylayer.data.local.WallpaperStorage
+import com.savsir.skylayer.domain.model.DataFreshness
 import com.savsir.skylayer.domain.model.EffectSourceMode
 import com.savsir.skylayer.domain.model.Freshness
 import com.savsir.skylayer.domain.model.LocationMode
+import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.ui.components.WeatherPreviewSurface
 import com.savsir.skylayer.ui.components.iconVector
 import com.savsir.skylayer.ui.format.UnitFormat
@@ -92,7 +98,6 @@ import kotlinx.coroutines.delay
 fun StudioScreen(
     uiState: StudioUiState,
     wallpaperStorage: WallpaperStorage,
-    snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     onPickWallpaper: () -> Unit,
     onApplyWallpaper: () -> Unit,
@@ -148,7 +153,8 @@ fun StudioScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     WeatherStatusPill(
-                        snapshot = snapshot,
+                        snapshot = previewSnapshot,
+                        isOnline = transient.isOnline,
                         isRefreshing = transient.isRefreshingWeather,
                         onClickPill = { viewModel.openSheet(StudioSheet.LOCATION) },
                         onClickModeBadge = { viewModel.openSheet(StudioSheet.EFFECTS) },
@@ -156,7 +162,7 @@ fun StudioScreen(
                     )
                 }
                 // Keeps the pill centred against the back button
-                Spacer(Modifier.size(40.dp))
+                Spacer(Modifier.size(48.dp))
             }
 
             AnimatedVisibility(
@@ -285,7 +291,7 @@ fun StudioScreen(
             }
         }
 
-        // Bottom Expressive Controls: Snackbar + SplitButtonLayout + HorizontalFloatingToolbar
+        // Bottom Expressive Controls: SplitButtonLayout + HorizontalFloatingToolbar
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -295,8 +301,6 @@ fun StudioScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SnackbarHost(hostState = snackbarHostState)
-
             var splitMenuExpanded by remember { mutableStateOf(false) }
 
             Box {
@@ -412,6 +416,12 @@ fun StudioScreen(
                             contentDescription = stringResource(R.string.studio_sky_background)
                         )
                     }
+                    IconButton(onClick = { viewModel.openSheet(StudioSheet.EFFECTS) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = stringResource(R.string.studio_effects)
+                        )
+                    }
                     IconButton(
                         onClick = { viewModel.openSheet(StudioSheet.DEPTH) },
                         // The sky has no subject to stand in front of the weather
@@ -443,7 +453,8 @@ fun StudioScreen(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WeatherStatusPill(
-    snapshot: com.savsir.skylayer.domain.model.SkyLayerSnapshot,
+    snapshot: SkyLayerSnapshot,
+    isOnline: Boolean,
     isRefreshing: Boolean,
     onClickPill: () -> Unit,
     onClickModeBadge: () -> Unit,
@@ -452,18 +463,33 @@ private fun WeatherStatusPill(
     val activeEffect = snapshot.studioPreviewEffectType
     val weather = snapshot.weather
     val tempC = weather.temperatureCelsius
-    val nowMillis by produceState(System.currentTimeMillis()) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
         while (true) {
             delay(60_000L)
-            value = System.currentTimeMillis()
+            nowMillis = System.currentTimeMillis()
         }
     }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                nowMillis = System.currentTimeMillis()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val freshness = Freshness.of(
+        updatedAtMillis = weather.updatedAtMillis,
+        nowMillis = nowMillis,
+        syncInterval = snapshot.settings.syncInterval,
+        isOnline = isOnline
+    )
     // Never fetched: the stored values are only placeholders, so do not present them as weather
-    val hasWeatherData = weather.updatedAtMillis > 0L
+    val hasWeatherData = freshness != DataFreshness.NONE
     // Several missed syncs in a row (offline, no location): say the data is old
-    val isStale = hasWeatherData &&
-        nowMillis - weather.updatedAtMillis >
-        snapshot.settings.syncInterval.minutes * Freshness.STALE_AFTER_MISSED_SYNCS * 60_000L
+    val isStale = freshness == DataFreshness.STALE
     val tempText = if (hasWeatherData) {
         UnitFormat.temperature(tempC, snapshot.settings.temperatureUnit)
     } else {

@@ -42,16 +42,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,11 +64,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.savsir.skylayer.R
 import com.savsir.skylayer.data.local.WallpaperStorage
 import com.savsir.skylayer.domain.model.Freshness
 import com.savsir.skylayer.domain.model.LocationMode
-import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import com.savsir.skylayer.ui.studio.StudioSheet
@@ -90,7 +91,6 @@ import kotlin.math.roundToInt
 fun WeatherHomeScreen(
     uiState: StudioUiState,
     wallpaperStorage: WallpaperStorage,
-    snackbarHostState: SnackbarHostState,
     viewModel: StudioViewModel,
     onOpenStudio: () -> Unit,
     onPickWallpaper: () -> Unit,
@@ -103,11 +103,22 @@ fun WeatherHomeScreen(
     val savedPlaces = uiState.savedPlaces
 
     // Moves "now" along while the screen stays open, so the current hour and day keep up
-    val nowMillis by produceState(System.currentTimeMillis()) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
         while (true) {
             delay(60_000L)
-            value = System.currentTimeMillis()
+            nowMillis = System.currentTimeMillis()
         }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                nowMillis = System.currentTimeMillis()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val pagerState = rememberPagerState(pageCount = { 1 + savedPlaces.size })
@@ -150,7 +161,6 @@ fun WeatherHomeScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
@@ -308,7 +318,7 @@ fun WeatherHomeScreen(
                         freshness = Freshness.of(
                             updatedAtMillis = placeWeather.updatedAtMillis,
                             nowMillis = nowMillis,
-                            syncInterval = SyncInterval.THIRTY_MINUTES,
+                            syncInterval = snapshot.settings.syncInterval,
                             isOnline = transient.isOnline
                         ),
                         nowMillis = nowMillis,

@@ -23,6 +23,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +35,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.savsir.skylayer.data.location.backgroundLocationOptionLabel
@@ -110,54 +117,63 @@ class MainActivity : AppCompatActivity() {
                 var showStudio by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = showStudio) { showStudio = false }
 
-                AnimatedContent(
-                    targetState = showStudio,
-                    transitionSpec = {
-                        (fadeIn() + scaleIn(initialScale = 0.94f)) togetherWith
-                            (fadeOut() + scaleOut(targetScale = 1.04f))
-                    },
-                    label = "screen"
-                ) { studio ->
-                    if (studio) {
-                        StudioScreen(
-                            uiState = uiState,
-                            wallpaperStorage = wallpaperStorage,
-                            snackbarHostState = snackbarHostState,
-                            onBack = { showStudio = false },
-                            onPickWallpaper = { launchPhotoPicker() },
-                            onApplyWallpaper = { launchLiveWallpaperPicker() },
-                            onRequestLocationPermission = { requestLocationPermission() },
-                            onApplyLockScreen = { requestLockScreenViaShizuku() },
-                            viewModel = viewModel
-                        )
-                    } else {
-                        WeatherHomeScreen(
-                            uiState = uiState,
-                            wallpaperStorage = wallpaperStorage,
-                            snackbarHostState = snackbarHostState,
-                            viewModel = viewModel,
-                            onOpenStudio = { showStudio = true },
-                            onPickWallpaper = { launchPhotoPicker() },
-                            onApplyWallpaper = { launchLiveWallpaperPicker() },
-                            onRequestLocationPermission = { requestLocationPermission() }
-                        )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = showStudio,
+                        transitionSpec = {
+                            (fadeIn() + scaleIn(initialScale = 0.94f)) togetherWith
+                                (fadeOut() + scaleOut(targetScale = 1.04f))
+                        },
+                        label = "screen"
+                    ) { studio ->
+                        if (studio) {
+                            StudioScreen(
+                                uiState = uiState,
+                                wallpaperStorage = wallpaperStorage,
+                                onBack = { showStudio = false },
+                                onPickWallpaper = { launchPhotoPicker() },
+                                onApplyWallpaper = { launchLiveWallpaperPicker() },
+                                onRequestLocationPermission = { requestLocationPermission() },
+                                onApplyLockScreen = { requestLockScreenViaShizuku() },
+                                viewModel = viewModel
+                            )
+                        } else {
+                            WeatherHomeScreen(
+                                uiState = uiState,
+                                wallpaperStorage = wallpaperStorage,
+                                viewModel = viewModel,
+                                onOpenStudio = { showStudio = true },
+                                onPickWallpaper = { launchPhotoPicker() },
+                                onApplyWallpaper = { launchLiveWallpaperPicker() },
+                                onRequestLocationPermission = { requestLocationPermission() }
+                            )
+                        }
                     }
-                }
 
-                SkyLayerSheetHost(
-                    uiState = uiState,
-                    snackbarHostState = snackbarHostState,
-                    viewModel = viewModel,
-                    onPickWallpaper = { launchPhotoPicker() },
-                    onRequestLocationPermission = { requestLocationPermission() },
-                    onRequestBackgroundLocationPermission = { requestBackgroundLocation() },
-                    onRequestNotificationPermission = { requestNotificationPermission() },
-                    onOpenAppSettings = { openAppSettings() }
-                )
+                    SkyLayerSheetHost(
+                        uiState = uiState,
+                        snackbarHostState = snackbarHostState,
+                        viewModel = viewModel,
+                        onPickWallpaper = { launchPhotoPicker() },
+                        onRequestLocationPermission = { requestLocationPermission() },
+                        onRequestBackgroundLocationPermission = { requestBackgroundLocation() },
+                        onRequestNotificationPermission = { requestNotificationPermission() },
+                        onOpenAppSettings = { openAppSettings() }
+                    )
+
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .imePadding()
+                    )
+                }
 
                 val placeRequest = widgetPlaceRequest
                 LaunchedEffect(placeRequest, showStudio) {
                     if (placeRequest != null) {
+                        viewModel.closeSheet()
                         if (showStudio) {
                             showStudio = false
                         } else {

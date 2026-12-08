@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -232,12 +233,14 @@ internal fun SunArcCard(
                         text = stringResource(R.string.home_sunrise),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = formats.time(sunriseMillis),
                         style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -245,12 +248,14 @@ internal fun SunArcCard(
                         text = stringResource(R.string.home_sunset),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = formats.time(sunsetMillis),
                         style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -313,6 +318,7 @@ internal fun MoonSkyCard(
                 title = stringResource(R.string.home_moon_title)
             )
 
+            val moonPath = remember { Path() }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -353,7 +359,8 @@ internal fun MoonSkyCard(
                             bottom = center.y + radius
                         )
                         val rx = abs(2f * fraction - 1f) * radius
-                        val path = Path().apply {
+                        moonPath.reset()
+                        moonPath.apply {
                             if (rx < 0.5f) {
                                 arcTo(
                                     rect = outerRect,
@@ -389,7 +396,7 @@ internal fun MoonSkyCard(
                                 close()
                             }
                         }
-                        drawPath(path = path, color = litColor)
+                        drawPath(path = moonPath, color = litColor)
                     }
 
                     drawCircle(
@@ -418,43 +425,54 @@ internal fun MoonSkyCard(
             }
 
             if (moon.eclipsed || meteorShower) {
-                val badgeContainer = if (moon.eclipsed) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                }
-                val badgeContent = if (moon.eclipsed) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                }
-                val badgeText = stringResource(
-                    if (moon.eclipsed) R.string.home_sky_lunar_eclipse else R.string.home_sky_meteor_shower
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = badgeContainer,
-                    contentColor = badgeContent
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (moon.eclipsed) {
+                        SkyEventChip(
+                            text = stringResource(R.string.home_sky_lunar_eclipse),
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
                         )
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    }
+                    if (meteorShower) {
+                        SkyEventChip(
+                            text = stringResource(R.string.home_sky_meteor_shower),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SkyEventChip(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

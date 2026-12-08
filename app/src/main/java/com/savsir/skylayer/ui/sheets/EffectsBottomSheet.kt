@@ -1,5 +1,6 @@
 package com.savsir.skylayer.ui.sheets
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -25,9 +26,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
@@ -40,6 +48,7 @@ import com.savsir.skylayer.ui.studio.MINUTES_PER_DAY
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 @OptIn(
@@ -197,10 +206,12 @@ fun EffectsBottomSheet(
 
             HorizontalDivider()
 
+            var draftIntensity by remember(config.intensity) { mutableFloatStateOf(config.intensity) }
             ExpressiveTuningSlider(
                 label = stringResource(R.string.sheet_effects_intensity),
-                value = config.intensity,
-                onValueChange = onIntensityChanged
+                value = draftIntensity,
+                onValueChange = { draftIntensity = it },
+                onValueChangeFinished = { onIntensityChanged(draftIntensity) }
             )
         }
     }
@@ -216,6 +227,14 @@ private fun DayFlowSlider(
     onMinutesChange: (Int?) -> Unit,
     utcOffsetSeconds: Int? = null
 ) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val fallbackLocale = LocalLocale.current.platformLocale
+    val locale = if (!configuration.locales.isEmpty) configuration.locales[0] else fallbackLocale
+    val is24h = DateFormat.is24HourFormat(context)
+    val timeFormatter = remember(locale, is24h) {
+        DateTimeFormatter.ofPattern(if (is24h) "HH:mm" else "h:mm a", locale)
+    }
     val zone = utcOffsetSeconds?.let { ZoneOffset.ofTotalSeconds(it) } ?: ZoneId.systemDefault()
     val nowMinutes = LocalTime.now(zone).let { it.hour * 60 + it.minute }
     val shown = minutes ?: nowMinutes
@@ -234,7 +253,8 @@ private fun DayFlowSlider(
                     text = if (minutes == null) {
                         stringResource(R.string.sheet_effects_day_flow_now)
                     } else {
-                        "%02d:%02d".format(shown / 60, shown % 60)
+                        LocalTime.of((shown / 60).coerceIn(0, 23), (shown % 60).coerceIn(0, 59))
+                            .format(timeFormatter)
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
@@ -258,7 +278,8 @@ private fun DayFlowSlider(
 private fun ExpressiveTuningSlider(
     label: String,
     value: Float,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -279,6 +300,7 @@ private fun ExpressiveTuningSlider(
         Slider(
             value = value,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = 0f..1f
         )
     }

@@ -132,7 +132,7 @@ internal fun WeatherPage(
                     feelsLike = apparentTemp?.let {
                         stringResource(R.string.home_feels_like, UnitFormat.temperature(it, unit))
                     },
-                    isStale = freshness != DataFreshness.FRESH
+                    isStale = freshness == DataFreshness.STALE
                 )
             } else {
                 NoWeatherCard(
@@ -161,6 +161,7 @@ internal fun WeatherPage(
                     DailyList(
                         days = days,
                         nowMillis = nowMillis,
+                        zone = zone,
                         liveEffect = effect.takeIf { hasWeather },
                         liveTemperature = weather.temperatureCelsius.takeIf { hasWeather },
                         unit = unit,
@@ -211,8 +212,14 @@ internal fun WeatherPage(
     }
 
     selectedDay?.let { day ->
+        val dayIndex = forecast?.daily?.indexOf(day) ?: -1
+        val dayEnd = if (forecast != null && dayIndex >= 0) {
+            forecast.dayEndMillis(dayIndex)
+        } else {
+            day.startMillis + WeatherForecast.DAY_MS
+        }
         val dayHours = forecast?.hourly?.filter {
-            it.timeMillis >= day.startMillis && it.timeMillis < day.startMillis + WeatherForecast.DAY_MS
+            it.timeMillis >= day.startMillis && it.timeMillis < dayEnd
         }.orEmpty()
         DayDetailBottomSheet(
             day = day,
@@ -220,6 +227,9 @@ internal fun WeatherPage(
             settings = settings,
             formats = formats,
             nowMillis = nowMillis,
+            zone = zone,
+            liveEffect = effect.takeIf { hasWeather },
+            liveTemperature = weather.temperatureCelsius.takeIf { hasWeather },
             onDismiss = { selectedDay = null }
         )
     }

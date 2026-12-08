@@ -230,7 +230,8 @@ internal fun DetailTileView(tile: DetailTile, modifier: Modifier = Modifier) {
             Text(
                 text = tile.value,
                 style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             tile.supporting?.let {
                 Text(

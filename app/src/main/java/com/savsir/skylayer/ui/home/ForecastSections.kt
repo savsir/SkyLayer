@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
@@ -38,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.DailyForecast
 import com.savsir.skylayer.domain.model.HourlyForecast
@@ -64,6 +67,8 @@ import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.ui.components.iconVector
 import com.savsir.skylayer.ui.format.UnitFormat
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 internal enum class HourlyMetric {
@@ -94,7 +99,7 @@ internal fun HourlyStrip(
 ) {
     val context = LocalContext.current
     val uvLevels = stringArrayResource(R.array.home_uv_levels)
-    var selectedMetric by remember { mutableStateOf(HourlyMetric.TEMPERATURE) }
+    var selectedMetric by rememberSaveable { mutableStateOf(HourlyMetric.TEMPERATURE) }
 
     val effectiveTemps = remember(hours, nowMillis, liveTemperature) {
         hours.map { hour ->
@@ -214,6 +219,7 @@ internal fun HourItem(
             .compositeOver(MaterialTheme.colorScheme.surfaceContainer)
     }
     val sparklineDotColor = if (isNow) content else MaterialTheme.colorScheme.primary
+    val path = remember { Path() }
 
     // A plain background instead of Surface: Surface clips its content, which would cut the
     // temperature line off at the item's edge and leave gaps between neighbouring hours.
@@ -228,7 +234,12 @@ internal fun HourItem(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Icon(
                     imageVector = effect.iconVector(),
                     contentDescription = stringResource(effect.labelRes),
@@ -254,8 +265,8 @@ internal fun HourItem(
                             // Reach into half of the gap between items so neighbouring segments meet
                             val leftX = -HourItemSpacing.toPx() / 2f
                             val rightX = size.width + HourItemSpacing.toPx() / 2f
-    
-                            val path = Path()
+
+                            path.reset()
                             when {
                                 prevTemp != null && nextTemp != null -> {
                                     val yLeft = (yFor(prevTemp) + yThis) / 2f
@@ -287,22 +298,30 @@ internal fun HourItem(
                                 center = Offset(cx, yThis)
                             )
                         }
-                        Text(text = temperature, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        Text(
+                            text = temperature,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             // Keeps every item the same height whether or not it has a chance of rain
                             text = precipitationChance?.let { stringResource(R.string.widget_precip_chance, it) } ?: " ",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isNow) content else MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-    
+
                     HourlyMetric.PRECIPITATION -> {
+                        Spacer(modifier = Modifier.height(18.dp))
                         Text(
                             text = precipitationChance?.let { stringResource(R.string.widget_precip_chance, it) } ?: "–",
                             style = MaterialTheme.typography.titleMedium,
                             color = if (isNow) content else MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = precipitationAmount ?: "–",
@@ -312,21 +331,28 @@ internal fun HourItem(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-    
+
                     HourlyMetric.WIND -> {
+                        Spacer(modifier = Modifier.height(18.dp))
                         Text(
                             text = windSpeed ?: "–",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleMedium,
+                            autoSize = TextAutoSize.StepBased(
+                                minFontSize = 10.sp,
+                                maxFontSize = MaterialTheme.typography.titleMedium.fontSize
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = " ",
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
                         )
                     }
-    
+
                     HourlyMetric.UV -> {
+                        Spacer(modifier = Modifier.height(18.dp))
                         val uvColor = when {
                             isNow -> content
                             uvIndex == null -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -341,7 +367,8 @@ internal fun HourItem(
                             text = uvIndex?.let { it.roundToInt().toString() } ?: "–",
                             style = MaterialTheme.typography.titleMedium,
                             color = uvColor,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = uvIndex?.let {
@@ -371,10 +398,17 @@ internal fun segmentShape(index: Int, count: Int): Shape {
     )
 }
 
+private fun dayRelation(dayStartMillis: Long, nowMillis: Long, zone: ZoneId): Pair<Boolean, Boolean> {
+    val todayDate = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val dayDate = Instant.ofEpochMilli(dayStartMillis).atZone(zone).toLocalDate()
+    return (dayDate == todayDate) to (dayDate == todayDate.plusDays(1))
+}
+
 @Composable
 internal fun DailyList(
     days: List<DailyForecast>,
     nowMillis: Long,
+    zone: ZoneId,
     liveEffect: WeatherEffectType?,
     liveTemperature: Double?,
     unit: TemperatureUnit,
@@ -385,9 +419,7 @@ internal fun DailyList(
     val weekMax = days.maxOf { it.maxCelsius }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         days.forEachIndexed { index, day ->
-            val isToday = nowMillis >= day.startMillis
-            // The list starts with today, so the second day is tomorrow when the first is today
-            val isTomorrow = index == 1 && nowMillis >= days[0].startMillis
+            val (isToday, isTomorrow) = dayRelation(day.startMillis, nowMillis, zone)
             DayRow(
                 label = when {
                     isToday -> stringResource(R.string.widget_today)
@@ -535,13 +567,15 @@ internal fun DayDetailBottomSheet(
     settings: UserSettings,
     formats: HomeFormats,
     nowMillis: Long,
+    zone: ZoneId,
+    liveEffect: WeatherEffectType? = null,
+    liveTemperature: Double? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val uvLevels = stringArrayResource(R.array.home_uv_levels)
     val effect = day.effectType ?: WeatherEffectType.CLOUDY
-    val isToday = nowMillis >= day.startMillis && nowMillis < day.startMillis + WeatherForecast.DAY_MS
-    val isTomorrow = day.startMillis > nowMillis && day.startMillis - nowMillis < WeatherForecast.DAY_MS
+    val (isToday, isTomorrow) = dayRelation(day.startMillis, nowMillis, zone)
     val dayLabel = when {
         isToday -> stringResource(R.string.widget_today)
         isTomorrow -> stringResource(R.string.home_tomorrow)
@@ -658,8 +692,8 @@ internal fun DayDetailBottomSheet(
                 HourlyStrip(
                     hours = dayHours,
                     nowMillis = nowMillis,
-                    liveEffect = null,
-                    liveTemperature = null,
+                    liveEffect = liveEffect.takeIf { isToday },
+                    liveTemperature = liveTemperature.takeIf { isToday },
                     settings = settings,
                     formats = formats
                 )

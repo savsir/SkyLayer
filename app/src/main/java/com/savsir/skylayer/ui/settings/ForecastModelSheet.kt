@@ -1,6 +1,7 @@
 package com.savsir.skylayer.ui.settings
 
 import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
@@ -32,11 +34,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.savsir.skylayer.R
@@ -51,6 +58,7 @@ import com.savsir.skylayer.ui.format.UnitFormat
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private sealed interface ComparisonState {
     data object Loading : ComparisonState
@@ -78,10 +86,11 @@ internal fun ForecastModelSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var loadKey by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<ComparisonState>(ComparisonState.Loading) }
+    val currentOnLoad by rememberUpdatedState(onLoad)
 
     LaunchedEffect(loadKey) {
         state = ComparisonState.Loading
-        state = onLoad().fold(
+        state = currentOnLoad().fold(
             onSuccess = { ComparisonState.Loaded(it) },
             onFailure = { ComparisonState.Failed }
         )
@@ -188,15 +197,22 @@ private fun ModelCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val shape = RoundedCornerShape(20.dp)
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = shape,
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
     ) {
         Column(
             modifier = Modifier.padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
@@ -261,8 +277,14 @@ private fun ModelCard(
 
 @Composable
 private fun HourStrip(reading: ModelReading, modifier: Modifier) {
-    val formatter = remember(reading.utcOffsetSeconds) {
-        DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.ofTotalSeconds(reading.utcOffsetSeconds))
+    val context = LocalContext.current
+    val locales = LocalConfiguration.current.locales
+    val fallbackLocale = LocalLocale.current.platformLocale
+    val locale = if (!locales.isEmpty) locales[0] else fallbackLocale
+    val is24h = DateFormat.is24HourFormat(context)
+    val formatter = remember(reading.utcOffsetSeconds, locale, is24h) {
+        DateTimeFormatter.ofPattern(if (is24h) "HH:mm" else "h a", locale)
+            .withZone(ZoneOffset.ofTotalSeconds(reading.utcOffsetSeconds))
     }
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         reading.hours.forEach { hour ->
@@ -330,7 +352,8 @@ private fun precipText(context: Context, mm: Double, unit: PrecipitationUnit): S
 
 private fun snowText(context: Context, cm: Double, unit: PrecipitationUnit): String {
     if (cm < TRACE_SNOW_CM) return context.getString(R.string.forecast_model_trace)
-    val locale = context.resources.configuration.locales[0]
+    val locales = context.resources.configuration.locales
+    val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
     return when (unit) {
         PrecipitationUnit.MM -> context.getString(R.string.unit_snow_cm, String.format(locale, "%.1f", cm))
         PrecipitationUnit.INCH -> context.getString(R.string.unit_precip_inch, String.format(locale, "%.1f", cm / 2.54))
