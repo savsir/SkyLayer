@@ -19,6 +19,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.math.abs
 
 private const val PLACE_HOURS_KEPT = 48
@@ -96,12 +98,14 @@ class WeatherRepository(
         val lon = target.longitude
         val nameHint = target.knownName.orEmpty()
 
+        val nearPrevious = snapshot.weather.takeIf { it.isNear(lat, lon) }
+
         // The city name, air quality and weather/forecast are fetched together instead of one after
         // another; the refresh then takes as long as the slowest of them
         return coroutineScope {
             val cityName = async {
-                target.knownName ?: locationTracker.resolveCityName(lat, lon)
-                    .ifBlank { snapshot.weather.locationName.takeIf { snapshot.weather.isNear(lat, lon) }.orEmpty() }
+                target.knownName ?: locationTracker.resolveCityName(lat, lon, settings.language.tag)
+                    .ifBlank { nearPrevious?.locationName.orEmpty() }
             }
             // Optional: a failed air quality request only means no dust haze and no AQI card, never a failed sync
             val airRequest = async { optional { openMeteoProvider.fetchAirQuality(lat, lon) } }
@@ -119,17 +123,26 @@ class WeatherRepository(
 
                 val bundle = bundleResult.getOrThrow()
                 val air = airRequest.await()
-                val name = cityName.await()
-                preferences.saveForecast(bundle.forecast.copy(airQuality = air))
+                val resolvedName = if (bundle.weather.locationName.isNotBlank()) {
+                    cityName.cancel()
+                    bundle.weather.locationName
+                } else {
+                    cityName.await()
+                }
+                val forecastToSave = bundle.forecast.copy(airQuality = air)
 
                 val state = WeatherLevels.settle(
                     fresh = bundle.weather.copy(
                         dustMicrograms = air?.dust,
-                        locationName = bundle.weather.locationName.ifBlank { name }
+                        locationName = resolvedName
                     ),
-                    previous = snapshot.weather
+                    previous = nearPrevious
                 )
-                preferences.saveWeatherState(state)
+                preferences.saveWeatherAndForecast(
+                    weather = state,
+                    forecast = forecastToSave,
+                    clearForecast = nearPrevious == null && forecastToSave == null
+                )
                 return@coroutineScope Result.success(WeatherRefresh(state = state, apiKeyRejected = false))
             }
 
@@ -162,23 +175,38 @@ class WeatherRepository(
                 return@coroutineScope Result.failure<WeatherRefresh>(fetched.exceptionOrNull()!!)
             }
 
+            val fetchedState = fetched.getOrThrow()
             val air = airRequest.await()
-            val forecast = fallbackForecast ?: forecastRequest.await()
-            val name = cityName.await()
-            forecast?.copy(airQuality = air)?.let { preferences.saveForecast(it) }
-
-            fetched.map { fetchedState ->
-                // Keep the last sync's levels while values stay near them, so effect clips are reused
-                val state = WeatherLevels.settle(
-                    fresh = fetchedState.copy(
-                        dustMicrograms = air?.dust,
-                        locationName = fetchedState.locationName.ifBlank { name }
-                    ),
-                    previous = snapshot.weather
-                )
-                preferences.saveWeatherState(state)
-                WeatherRefresh(state = state, apiKeyRejected = apiKeyRejected)
+            val forecastToSave = (fallbackForecast ?: forecastRequest.await())?.copy(airQuality = air)
+            val preferredName = if (
+                settings.locationMode == LocationMode.MANUAL_CITY &&
+                settings.manualCityName.isNotBlank()
+            ) {
+                settings.manualCityName
+            } else {
+                fetchedState.locationName
             }
+            val resolvedName = if (preferredName.isNotBlank()) {
+                cityName.cancel()
+                preferredName
+            } else {
+                cityName.await()
+            }
+
+            // Keep the last sync's levels while values stay near them, so effect clips are reused
+            val state = WeatherLevels.settle(
+                fresh = fetchedState.copy(
+                    dustMicrograms = air?.dust,
+                    locationName = resolvedName
+                ),
+                previous = nearPrevious
+            )
+            preferences.saveWeatherAndForecast(
+                weather = state,
+                forecast = forecastToSave,
+                clearForecast = nearPrevious == null && forecastToSave == null
+            )
+            Result.success(WeatherRefresh(state = state, apiKeyRejected = apiKeyRejected))
         }
     }
 
@@ -216,7 +244,10 @@ class WeatherRepository(
             airQuality = air
         )
         val value = PlaceWeather(
-            weather = bundle.weather.copy(dustMicrograms = air?.dust),
+            weather = WeatherLevels.settle(
+                fresh = bundle.weather.copy(dustMicrograms = air?.dust),
+                previous = null
+            ),
             forecast = trimmed
         )
         preferences.savePlaceWeather(place.id, value)
@@ -235,23 +266,26 @@ class WeatherRepository(
         val cachedLat = snapshot.weather.latitude
         val cachedLon = snapshot.weather.longitude
         val (lat, lon, name) = when {
-            cachedLat != null && cachedLon != null ->
-                Triple(cachedLat, cachedLon, snapshot.weather.locationName)
             settings.locationMode == LocationMode.MANUAL_CITY &&
                 settings.manualLatitude != null && settings.manualLongitude != null ->
                 Triple(settings.manualLatitude, settings.manualLongitude, settings.manualCityName)
+            cachedLat != null && cachedLon != null ->
+                Triple(cachedLat, cachedLon, snapshot.weather.locationName)
             else -> locationTracker.getCurrentPosition()?.let { Triple(it.latitude, it.longitude, "") }
                 ?: run {
                     currentCoroutineContext().ensureActive()
                     return Result.failure(LocationUnavailableException())
                 }
         }
+        val semaphore = Semaphore(3)
         val readings = coroutineScope {
             ForecastModel.entries.map { model ->
                 async {
-                    val reading = runCatching { openMeteoProvider.fetchModelReading(lat, lon, model) }
-                    (reading.exceptionOrNull() as? CancellationException)?.let { throw it }
-                    model to reading
+                    semaphore.withPermit {
+                        val reading = runCatching { openMeteoProvider.fetchModelReading(lat, lon, model) }
+                        (reading.exceptionOrNull() as? CancellationException)?.let { throw it }
+                        model to reading
+                    }
                 }
             }.awaitAll()
         }

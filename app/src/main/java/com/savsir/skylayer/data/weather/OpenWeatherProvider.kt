@@ -37,16 +37,30 @@ class OpenWeatherProvider(
         if (httpResponse.status == HttpStatusCode.Unauthorized) {
             throw InvalidApiKeyException("OpenWeatherMap rejected the API key")
         }
-        check(httpResponse.status.isSuccess()) { "OpenWeatherMap returned ${httpResponse.status}" }
+        if (!httpResponse.status.isSuccess()) {
+            val message = "OpenWeatherMap returned ${httpResponse.status}"
+            if (httpResponse.status.value == 429 || httpResponse.status.value in 500..599) {
+                throw RetryableHttpException(httpResponse.status.value, message)
+            }
+            throw HttpStatusException(httpResponse.status.value, message)
+        }
         val response: OpenWeatherResponse = httpResponse.body()
 
         val conditionId = response.weather.firstOrNull()?.id ?: 800
-        val windKmh = (response.wind?.speed ?: 0.0) * 3.6
-        val sunrise = response.sys?.sunrise ?: 0L
-        val sunset = response.sys?.sunset ?: Long.MAX_VALUE
-        val isDay = response.dt in sunrise until sunset
+        val windKmh = (response.wind?.speed ?: 0.0)
+            .takeIf { it.isFinite() && it >= 0.0 }
+            ?.times(3.6)
+            ?: 0.0
         val sunriseMillis = response.sys?.sunrise?.takeIf { it > 0L }?.times(1000L)
         val sunsetMillis = response.sys?.sunset?.takeIf { it > 0L }?.times(1000L)
+        val nowMillis = System.currentTimeMillis()
+        val dtMillis = response.dt.takeIf { it > 0L }?.times(1000L) ?: nowMillis
+        val isDay = if (sunriseMillis != null && sunsetMillis != null && sunsetMillis > sunriseMillis) {
+            dtMillis in sunriseMillis until sunsetMillis
+        } else {
+            true
+        }
+        val cloudCoverPercent = (response.clouds?.all ?: 0).coerceIn(0, 100)
 
         val effect = WeatherCodeMapper.fromOpenWeatherId(
             conditionId = conditionId,
@@ -60,14 +74,14 @@ class OpenWeatherProvider(
             effectType = effect,
             temperatureCelsius = response.main.temp,
             windSpeedKmh = windKmh,
-            cloudCoverPercent = response.clouds?.all ?: 0,
+            cloudCoverPercent = cloudCoverPercent,
             isDaylight = isDay,
             sunriseEpochMillis = sunriseMillis,
             sunsetEpochMillis = sunsetMillis,
             locationName = resolvedName,
             latitude = latitude,
             longitude = longitude,
-            updatedAtMillis = System.currentTimeMillis(),
+            updatedAtMillis = nowMillis,
             providerType = WeatherProviderType.OPEN_WEATHER_MAP,
             windDirectionDegrees = response.wind?.deg,
             precipitationLevel = WeatherCodeMapper.precipitationLevelFromOpenWeatherId(conditionId),
@@ -106,19 +120,19 @@ class OpenWeatherProvider(
 
     @Serializable
     internal data class WindDto(
-        val speed: Double = 0.0,
+        val speed: Double? = null,
         val deg: Double? = null,
         val gust: Double? = null
     )
 
     @Serializable
     internal data class CloudsDto(
-        val all: Int = 0
+        val all: Int? = null
     )
 
     @Serializable
     internal data class SysDto(
-        val sunrise: Long = 0L,
-        val sunset: Long = Long.MAX_VALUE
+        val sunrise: Long? = null,
+        val sunset: Long? = null
     )
 }

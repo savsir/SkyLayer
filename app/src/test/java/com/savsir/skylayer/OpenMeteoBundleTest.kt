@@ -1,6 +1,8 @@
 package com.savsir.skylayer
 
+import com.savsir.skylayer.data.weather.HttpStatusException
 import com.savsir.skylayer.data.weather.OpenMeteoProvider
+import com.savsir.skylayer.data.weather.RetryableHttpException
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import io.ktor.client.HttpClient
@@ -9,6 +11,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
@@ -16,17 +19,23 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class OpenMeteoBundleTest {
 
     private fun createClient(
         body: String,
+        status: HttpStatusCode = HttpStatusCode.OK,
         onRequest: (HttpRequestData) -> Unit = {}
     ): HttpClient = HttpClient(
         MockEngine { request ->
             onRequest(request)
-            respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+            respond(
+                content = body,
+                status = status,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
         }
     ) {
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
@@ -226,5 +235,67 @@ class OpenMeteoBundleTest {
         assertNull(d0.uvIndexMax)
         assertNull(d0.windSpeedMaxKmh)
         assertNull(d0.precipitationHours)
+    }
+
+    @Test
+    fun `fetchWeatherBundle throws RetryableHttpException on 429 and 503`() = runTest {
+        for (status in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable)) {
+            val provider = OpenMeteoProvider(createClient("""{"error":true}""", status = status))
+            try {
+                provider.fetchWeatherBundle(41.01, 28.97)
+                fail("Expected RetryableHttpException for $status")
+            } catch (e: RetryableHttpException) {
+                assertEquals(status.value, e.statusCode)
+            }
+        }
+    }
+
+    @Test
+    fun `fetchWeatherBundle throws HttpStatusException on 400`() = runTest {
+        val provider = OpenMeteoProvider(createClient("""{"error":true}""", status = HttpStatusCode.BadRequest))
+        try {
+            provider.fetchWeatherBundle(41.01, 28.97)
+            fail("Expected HttpStatusException for 400")
+        } catch (e: HttpStatusException) {
+            assertEquals(400, e.statusCode)
+        }
+    }
+
+    @Test
+    fun `fetchWeatherBundle handles explicit JSON null for cloud_cover wind_speed_10m and sunrise`() = runTest {
+        val body = """
+            {
+              "utc_offset_seconds": 0,
+              "current": {
+                "temperature_2m": 15.0,
+                "weather_code": 1,
+                "is_day": 1,
+                "cloud_cover": null,
+                "wind_speed_10m": null
+              },
+              "hourly": {
+                "time": [1782900000],
+                "temperature_2m": [15.0],
+                "weather_code": [1],
+                "wind_speed_10m": [null]
+              },
+              "daily": {
+                "time": [1782853200],
+                "sunrise": [null],
+                "sunset": [1782927000],
+                "temperature_2m_max": [20.0],
+                "temperature_2m_min": [10.0]
+              }
+            }
+        """.trimIndent()
+
+        val bundle = OpenMeteoProvider(createClient(body)).fetchWeatherBundle(41.01, 28.97)
+
+        assertEquals(0, bundle.weather.cloudCoverPercent)
+        assertEquals(0.0, bundle.weather.windSpeedKmh, 0.001)
+        assertNull(bundle.weather.sunriseEpochMillis)
+        assertEquals(1782927000L * 1000L, bundle.weather.sunsetEpochMillis)
+        assertNull(bundle.forecast.hourly.single().windSpeedKmh)
+        assertNull(bundle.forecast.daily.single().sunriseMillis)
     }
 }

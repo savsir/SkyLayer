@@ -79,14 +79,15 @@ class SkyLayerPreferences(private val context: Context) {
         emit(emptyPreferences())
     }
 
-    /** A failed write (disk full, I/O error) is logged and dropped rather than crashing the caller. */
-    private suspend fun safeEdit(transform: suspend (MutablePreferences) -> Unit) {
+    /** A failed write (disk full, I/O error) is logged and returns false rather than crashing the caller. */
+    private suspend fun safeEdit(transform: suspend (MutablePreferences) -> Unit): Boolean =
         try {
             context.skyLayerDataStore.edit(transform)
+            true
         } catch (error: IOException) {
             Log.w(TAG, "could not save preferences", error)
+            false
         }
-    }
 
     private object Keys {
         val WALLPAPER_PATH = stringPreferencesKey("wallpaper_path")
@@ -137,7 +138,7 @@ class SkyLayerPreferences(private val context: Context) {
         val WEATHER_FORECAST_JSON = stringPreferencesKey("weather_forecast_json")
         /** [SavedPlace] list as JSON, in page order. */
         val SAVED_PLACES_JSON = stringPreferencesKey("saved_places_json")
-        /** [PlaceWeather] by [SavedPlace.id] as JSON; never read by the wallpaper or the widgets. */
+        /** [PlaceWeather] by [SavedPlace.id] as JSON; read by saved place pages and widgets bound to a place. */
         val PLACE_WEATHER_JSON = stringPreferencesKey("place_weather_json")
         /** Per-widget [SavedPlace.id] bindings by appWidgetId, as JSON. */
         val WIDGET_PLACES_JSON = stringPreferencesKey("widget_places_json")
@@ -160,6 +161,7 @@ class SkyLayerPreferences(private val context: Context) {
         val ENABLED_ALERTS = stringSetPreferencesKey("enabled_alerts")
         /** Minutes since midnight of the daily summary; missing when it is off. */
         val DAILY_SUMMARY_MINUTES = intPreferencesKey("daily_summary_minutes")
+        val LAST_DAILY_SUMMARY_DATE = stringPreferencesKey("last_daily_summary_date")
         val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val QUIET_START_MINUTES = intPreferencesKey("quiet_start_minutes")
         val QUIET_END_MINUTES = intPreferencesKey("quiet_end_minutes")
@@ -224,7 +226,7 @@ class SkyLayerPreferences(private val context: Context) {
             ),
             settings = readUserSettings(prefs)
         )
-    }
+    }.distinctUntilChanged()
 
     /** The last forecast for the widgets, or null before the first one (or if it cannot be read). */
     val forecastFlow: Flow<WeatherForecast?> = safeData
@@ -318,27 +320,28 @@ class SkyLayerPreferences(private val context: Context) {
         maskPath: String?,
         hasSubjectMask: Boolean,
         seedColorInt: Int?
-    ) {
-        safeEdit { prefs ->
-            prefs[Keys.WALLPAPER_PATH] = wallpaperPath
-            if (maskPath != null) {
-                prefs[Keys.MASK_PATH] = maskPath
-            } else {
-                prefs.remove(Keys.MASK_PATH)
-            }
-            prefs[Keys.HAS_SUBJECT_MASK] = hasSubjectMask
-            if (seedColorInt != null) {
-                prefs[Keys.SEED_COLOR] = seedColorInt
-            } else {
-                prefs.remove(Keys.SEED_COLOR)
-            }
-            prefs[Keys.WALLPAPER_VERSION] = System.currentTimeMillis()
-            prefs[Keys.WALLPAPER_SCALE] = 1f
-            prefs[Keys.WALLPAPER_OFFSET_X] = 0f
-            prefs[Keys.WALLPAPER_OFFSET_Y] = 0f
-            // Picking a photo means wanting to see it
-            prefs[Keys.SKY_BACKGROUND] = false
+    ): Boolean = safeEdit { prefs ->
+        prefs[Keys.WALLPAPER_PATH] = wallpaperPath
+        if (maskPath != null) {
+            prefs[Keys.MASK_PATH] = maskPath
+        } else {
+            prefs.remove(Keys.MASK_PATH)
         }
+        prefs[Keys.HAS_SUBJECT_MASK] = hasSubjectMask
+        if (seedColorInt != null) {
+            prefs[Keys.SEED_COLOR] = seedColorInt
+        } else {
+            prefs.remove(Keys.SEED_COLOR)
+        }
+        prefs[Keys.WALLPAPER_VERSION] = maxOf(
+            System.currentTimeMillis(),
+            (prefs[Keys.WALLPAPER_VERSION] ?: 0L) + 1L
+        )
+        prefs[Keys.WALLPAPER_SCALE] = 1f
+        prefs[Keys.WALLPAPER_OFFSET_X] = 0f
+        prefs[Keys.WALLPAPER_OFFSET_Y] = 0f
+        // Picking a photo means wanting to see it
+        prefs[Keys.SKY_BACKGROUND] = false
     }
 
     suspend fun updateConfig(transform: (WallpaperConfig) -> WallpaperConfig) {
@@ -374,44 +377,57 @@ class SkyLayerPreferences(private val context: Context) {
         }
     }
 
+    private fun MutablePreferences.writeWeatherState(weather: WeatherState) {
+        this[Keys.WEATHER_EFFECT] = weather.effectType.name
+        this[Keys.WEATHER_TEMP_C] = weather.temperatureCelsius
+        this[Keys.WEATHER_WIND_KMH] = weather.windSpeedKmh
+        this[Keys.WEATHER_CLOUD_COVER] = weather.cloudCoverPercent
+        this[Keys.WEATHER_IS_DAYLIGHT] = weather.isDaylight
+        putOrRemove(Keys.WEATHER_SUNRISE_MS, weather.sunriseEpochMillis)
+        putOrRemove(Keys.WEATHER_SUNSET_MS, weather.sunsetEpochMillis)
+        this[Keys.WEATHER_LOCATION_NAME] = weather.locationName
+        putOrRemove(Keys.WEATHER_LAT, weather.latitude)
+        putOrRemove(Keys.WEATHER_LON, weather.longitude)
+        this[Keys.WEATHER_UPDATED_AT] = weather.updatedAtMillis
+        this[Keys.WEATHER_PROVIDER_USED] = weather.providerType.name
+        this[Keys.WEATHER_PRECIP_LEVEL] = weather.precipitationLevel
+        putOrRemove(Keys.WEATHER_WIND_DIRECTION, weather.windDirectionDegrees)
+        putOrRemove(Keys.WEATHER_WIND_LEVEL, weather.windLevel)
+        putOrRemove(Keys.WEATHER_WIND_BLOWS_RIGHT, weather.windBlowsRight)
+        putOrRemove(Keys.WEATHER_CLOUD_LEVEL, weather.cloudLevel)
+        putOrRemove(Keys.WEATHER_RAIN_ENDED_AT, weather.rainEndedAtMillis)
+        putOrRemove(Keys.WEATHER_FROST_LEVEL, weather.frostLevel)
+        putOrRemove(Keys.WEATHER_DUST_UG, weather.dustMicrograms)
+        putOrRemove(Keys.WEATHER_DUST_LEVEL, weather.dustLevel)
+        putOrRemove(Keys.WEATHER_HEAT_LEVEL, weather.heatLevel)
+        putOrRemove(Keys.WEATHER_FEELS_LIKE_C, weather.apparentTemperatureCelsius)
+        putOrRemove(Keys.WEATHER_HUMIDITY, weather.relativeHumidityPercent)
+        putOrRemove(Keys.WEATHER_PRESSURE_HPA, weather.pressureHpa)
+        putOrRemove(Keys.WEATHER_WIND_GUSTS_KMH, weather.windGustsKmh)
+        putOrRemove(Keys.WEATHER_DEW_POINT_C, weather.dewPointCelsius)
+        putOrRemove(Keys.WEATHER_VISIBILITY_M, weather.visibilityMeters)
+    }
+
     suspend fun saveWeatherState(weather: WeatherState) {
         safeEdit { prefs ->
-            prefs[Keys.WEATHER_EFFECT] = weather.effectType.name
-            prefs[Keys.WEATHER_TEMP_C] = weather.temperatureCelsius
-            prefs[Keys.WEATHER_WIND_KMH] = weather.windSpeedKmh
-            prefs[Keys.WEATHER_CLOUD_COVER] = weather.cloudCoverPercent
-            prefs[Keys.WEATHER_IS_DAYLIGHT] = weather.isDaylight
-            if (weather.sunriseEpochMillis != null) {
-                prefs[Keys.WEATHER_SUNRISE_MS] = weather.sunriseEpochMillis
-            } else {
-                prefs.remove(Keys.WEATHER_SUNRISE_MS)
+            prefs.writeWeatherState(weather)
+        }
+    }
+
+    suspend fun saveWeatherAndForecast(
+        weather: WeatherState,
+        forecast: WeatherForecast?,
+        clearForecast: Boolean = false
+    ) {
+        safeEdit { prefs ->
+            prefs.writeWeatherState(weather)
+            when {
+                forecast != null ->
+                    prefs[Keys.WEATHER_FORECAST_JSON] =
+                        forecastJson.encodeToString(WeatherForecast.serializer(), forecast)
+                clearForecast ->
+                    prefs.remove(Keys.WEATHER_FORECAST_JSON)
             }
-            if (weather.sunsetEpochMillis != null) {
-                prefs[Keys.WEATHER_SUNSET_MS] = weather.sunsetEpochMillis
-            } else {
-                prefs.remove(Keys.WEATHER_SUNSET_MS)
-            }
-            prefs[Keys.WEATHER_LOCATION_NAME] = weather.locationName
-            weather.latitude?.let { prefs[Keys.WEATHER_LAT] = it }
-            weather.longitude?.let { prefs[Keys.WEATHER_LON] = it }
-            prefs[Keys.WEATHER_UPDATED_AT] = weather.updatedAtMillis
-            prefs[Keys.WEATHER_PROVIDER_USED] = weather.providerType.name
-            prefs[Keys.WEATHER_PRECIP_LEVEL] = weather.precipitationLevel
-            prefs.putOrRemove(Keys.WEATHER_WIND_DIRECTION, weather.windDirectionDegrees)
-            prefs.putOrRemove(Keys.WEATHER_WIND_LEVEL, weather.windLevel)
-            prefs.putOrRemove(Keys.WEATHER_WIND_BLOWS_RIGHT, weather.windBlowsRight)
-            prefs.putOrRemove(Keys.WEATHER_CLOUD_LEVEL, weather.cloudLevel)
-            prefs.putOrRemove(Keys.WEATHER_RAIN_ENDED_AT, weather.rainEndedAtMillis)
-            prefs.putOrRemove(Keys.WEATHER_FROST_LEVEL, weather.frostLevel)
-            prefs.putOrRemove(Keys.WEATHER_DUST_UG, weather.dustMicrograms)
-            prefs.putOrRemove(Keys.WEATHER_DUST_LEVEL, weather.dustLevel)
-            prefs.putOrRemove(Keys.WEATHER_HEAT_LEVEL, weather.heatLevel)
-            prefs.putOrRemove(Keys.WEATHER_FEELS_LIKE_C, weather.apparentTemperatureCelsius)
-            prefs.putOrRemove(Keys.WEATHER_HUMIDITY, weather.relativeHumidityPercent)
-            prefs.putOrRemove(Keys.WEATHER_PRESSURE_HPA, weather.pressureHpa)
-            prefs.putOrRemove(Keys.WEATHER_WIND_GUSTS_KMH, weather.windGustsKmh)
-            prefs.putOrRemove(Keys.WEATHER_DEW_POINT_C, weather.dewPointCelsius)
-            prefs.putOrRemove(Keys.WEATHER_VISIBILITY_M, weather.visibilityMeters)
         }
     }
 
@@ -443,7 +459,7 @@ class SkyLayerPreferences(private val context: Context) {
             prefs[Keys.EFFECT_DURATION_SECONDS] = updated.effectDuration.seconds
             prefs[Keys.REPLAY_ON_HOME_RETURN] = updated.replayOnHomeReturn
             prefs[Keys.ENABLED_ALERTS] = updated.enabledAlerts.mapTo(HashSet()) { it.name }
-            val summaryMinutes = updated.dailySummaryMinutes
+            val summaryMinutes = updated.dailySummaryMinutes?.coerceIn(0, 24 * 60 - 1)
             if (summaryMinutes != null) {
                 prefs[Keys.DAILY_SUMMARY_MINUTES] = summaryMinutes
             } else {
@@ -454,6 +470,15 @@ class SkyLayerPreferences(private val context: Context) {
             prefs[Keys.QUIET_END_MINUTES] = updated.quietEndMinutes.coerceIn(0, 24 * 60 - 1)
             prefs[Keys.ALERT_THRESHOLDS_JSON] =
                 forecastJson.encodeToString(AlertThresholds.serializer(), updated.alertThresholds)
+        }
+    }
+
+    suspend fun getLastDailySummaryDate(): String? =
+        safeData.first()[Keys.LAST_DAILY_SUMMARY_DATE]
+
+    suspend fun setLastDailySummaryDate(isoDate: String) {
+        safeEdit { prefs ->
+            prefs[Keys.LAST_DAILY_SUMMARY_DATE] = isoDate
         }
     }
 

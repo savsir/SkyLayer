@@ -2,6 +2,7 @@ package com.savsir.skylayer
 
 import com.savsir.skylayer.data.weather.InvalidApiKeyException
 import com.savsir.skylayer.data.weather.OpenWeatherProvider
+import com.savsir.skylayer.data.weather.RetryableHttpException
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import io.ktor.client.HttpClient
@@ -18,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class OpenWeatherProviderTest {
@@ -132,5 +134,34 @@ class OpenWeatherProviderTest {
     fun `unauthorized response throws InvalidApiKeyException`() = runTest {
         provider("""{"cod":401,"message":"Invalid API key"}""", status = HttpStatusCode.Unauthorized)
             .fetchCurrentWeather(0.0, 0.0, "")
+    }
+
+    @Test
+    fun `missing sys sunset produces null sunsetEpochMillis without overflow`() = runTest {
+        val body = """
+            {
+              "weather": [{"id": 800}],
+              "main": {"temp": 14.0},
+              "dt": 1782900000,
+              "sys": {"sunrise": 1782873000},
+              "name": "Test"
+            }
+        """.trimIndent()
+
+        val state = provider(body).fetchCurrentWeather(40.99, 29.02, "Fallback")
+
+        assertEquals(1782873000L * 1000L, state.sunriseEpochMillis)
+        assertNull(state.sunsetEpochMillis)
+    }
+
+    @Test
+    fun `service unavailable response throws RetryableHttpException`() = runTest {
+        try {
+            provider("""{"cod":503,"message":"Service Unavailable"}""", status = HttpStatusCode.ServiceUnavailable)
+                .fetchCurrentWeather(0.0, 0.0, "")
+            fail("Expected RetryableHttpException for 503")
+        } catch (e: RetryableHttpException) {
+            assertEquals(503, e.statusCode)
+        }
     }
 }

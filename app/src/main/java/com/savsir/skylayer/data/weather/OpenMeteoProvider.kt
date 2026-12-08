@@ -15,10 +15,11 @@ import io.ktor.client.call.body
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -45,52 +46,28 @@ class OpenMeteoProvider(
         locationNameHint: String,
         model: ForecastModel
     ): WeatherState {
-        val response: OpenMeteoResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
+        val response: BundleResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
             modelParameter(model)
-            parameter("current", "temperature_2m,weather_code,is_day,cloud_cover,wind_speed_10m,wind_direction_10m")
+            parameter("current", CURRENT_BUNDLE_PARAMS)
             parameter("daily", "sunrise,sunset")
             parameter("forecast_days", 1)
             parameter("timezone", "auto")
-        }.body()
+            parameter("timeformat", "unixtime")
+        }.requireSuccessBody()
 
-        val current = response.current
         val nowMillis = System.currentTimeMillis()
-        val sunriseMillis = parseDailyIsoToEpochMillis(
-            iso = response.daily?.sunrise?.firstOrNull(),
-            utcOffsetSeconds = response.utcOffsetSeconds
-        )
-        val sunsetMillis = parseDailyIsoToEpochMillis(
-            iso = response.daily?.sunset?.firstOrNull(),
-            utcOffsetSeconds = response.utcOffsetSeconds
-        )
-        val isDay = if (sunriseMillis != null && sunsetMillis != null && sunsetMillis > sunriseMillis) {
-            nowMillis in sunriseMillis until sunsetMillis
-        } else {
-            current.isDay == 1
-        }
-        val effect = WeatherCodeMapper.fromWmoCode(
-            wmoCode = current.weatherCode,
-            isDaylight = isDay,
-            windSpeedKmh = current.windSpeed10m
-        )
-
-        return WeatherState(
-            effectType = effect,
-            temperatureCelsius = current.temperature2m,
-            windSpeedKmh = current.windSpeed10m,
-            cloudCoverPercent = current.cloudCover,
-            isDaylight = isDay,
-            sunriseEpochMillis = sunriseMillis,
-            sunsetEpochMillis = sunsetMillis,
-            locationName = locationNameHint,
+        val sunriseMillis = response.daily?.sunrise?.firstOrNull()?.takeIf { it > 0L }?.times(1000L)
+        val sunsetMillis = response.daily?.sunset?.firstOrNull()?.takeIf { it > 0L }?.times(1000L)
+        return buildWeatherState(
+            current = response.current,
+            sunriseMillis = sunriseMillis,
+            sunsetMillis = sunsetMillis,
             latitude = latitude,
             longitude = longitude,
-            updatedAtMillis = nowMillis,
-            providerType = WeatherProviderType.OPEN_METEO,
-            windDirectionDegrees = current.windDirection10m,
-            precipitationLevel = WeatherCodeMapper.precipitationLevelFromWmoCode(current.weatherCode)
+            locationNameHint = locationNameHint,
+            nowMillis = nowMillis
         )
     }
 
@@ -103,7 +80,7 @@ class OpenMeteoProvider(
             parameter("latitude", latitude)
             parameter("longitude", longitude)
             parameter("current", "european_aqi,pm2_5,pm10,dust")
-        }.body()
+        }.requireSuccessBody()
         val current = response.current
         return AirQuality(
             europeanAqi = current?.europeanAqi?.takeIf { it.isFinite() && it >= 0.0 }?.roundToInt(),
@@ -132,9 +109,8 @@ class OpenMeteoProvider(
             parameter("forecast_days", FORECAST_DAYS)
             parameter("timezone", "auto")
             parameter("timeformat", "unixtime")
-        }.body()
+        }.requireSuccessBody()
 
-        val current = response.current
         val nowMillis = System.currentTimeMillis()
         val (hourly, daily) = withBestMatchFallback(
             hourly = parseHourly(response.hourly),
@@ -143,11 +119,41 @@ class OpenMeteoProvider(
             longitude = longitude,
             model = model
         )
-        val today = daily.firstOrNull()
+        val forecast = WeatherForecast(
+            updatedAtMillis = nowMillis,
+            utcOffsetSeconds = response.utcOffsetSeconds,
+            hourly = hourly,
+            daily = daily
+        )
+        val today = forecast.dayAt(nowMillis) ?: daily.firstOrNull()
         val sunriseMillis = today?.sunriseMillis
             ?: response.daily?.sunrise?.firstOrNull()?.takeIf { it > 0L }?.times(1000L)
         val sunsetMillis = today?.sunsetMillis
             ?: response.daily?.sunset?.firstOrNull()?.takeIf { it > 0L }?.times(1000L)
+
+        val weather = buildWeatherState(
+            current = response.current,
+            sunriseMillis = sunriseMillis,
+            sunsetMillis = sunsetMillis,
+            latitude = latitude,
+            longitude = longitude,
+            locationNameHint = locationNameHint,
+            nowMillis = nowMillis
+        )
+        return WeatherBundle(weather = weather, forecast = forecast)
+    }
+
+    private fun buildWeatherState(
+        current: BundleCurrent,
+        sunriseMillis: Long?,
+        sunsetMillis: Long?,
+        latitude: Double,
+        longitude: Double,
+        locationNameHint: String,
+        nowMillis: Long
+    ): WeatherState {
+        val windSpeedKmh = current.windSpeed10m?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val cloudCoverPercent = (current.cloudCover ?: 0).coerceIn(0, 100)
         val isDay = if (sunriseMillis != null && sunsetMillis != null && sunsetMillis > sunriseMillis) {
             nowMillis in sunriseMillis until sunsetMillis
         } else {
@@ -156,14 +162,14 @@ class OpenMeteoProvider(
         val effect = WeatherCodeMapper.fromWmoCode(
             wmoCode = current.weatherCode,
             isDaylight = isDay,
-            windSpeedKmh = current.windSpeed10m
+            windSpeedKmh = windSpeedKmh
         )
 
-        val weather = WeatherState(
+        return WeatherState(
             effectType = effect,
             temperatureCelsius = current.temperature2m,
-            windSpeedKmh = current.windSpeed10m,
-            cloudCoverPercent = current.cloudCover,
+            windSpeedKmh = windSpeedKmh,
+            cloudCoverPercent = cloudCoverPercent,
             isDaylight = isDay,
             sunriseEpochMillis = sunriseMillis,
             sunsetEpochMillis = sunsetMillis,
@@ -181,14 +187,6 @@ class OpenMeteoProvider(
             dewPointCelsius = current.dewPoint2m?.takeIf { it.isFinite() },
             visibilityMeters = current.visibility?.takeIf { it.isFinite() && it >= 0.0 }
         )
-
-        val forecast = WeatherForecast(
-            updatedAtMillis = nowMillis,
-            utcOffsetSeconds = response.utcOffsetSeconds,
-            hourly = hourly,
-            daily = daily
-        )
-        return WeatherBundle(weather = weather, forecast = forecast)
     }
 
     /**
@@ -209,7 +207,7 @@ class OpenMeteoProvider(
             parameter("forecast_days", FORECAST_DAYS)
             parameter("timezone", "auto")
             parameter("timeformat", "unixtime")
-        }.body()
+        }.requireSuccessBody()
 
         val (hourly, daily) = withBestMatchFallback(
             hourly = parseHourly(response.hourly),
@@ -255,7 +253,7 @@ class OpenMeteoProvider(
             daily.all { it.precipitationProbabilityMax == null }
         if (!needsFill) return hourly to daily
 
-        val fallback = runCatching {
+        val fallbackResult = runCatching {
             httpClient.get("https://api.open-meteo.com/v1/forecast") {
                 parameter("latitude", latitude)
                 parameter("longitude", longitude)
@@ -264,8 +262,10 @@ class OpenMeteoProvider(
                 parameter("forecast_days", FORECAST_DAYS)
                 parameter("timezone", "auto")
                 parameter("timeformat", "unixtime")
-            }.body<ForecastResponse>()
-        }.getOrNull() ?: return hourly to daily
+            }.requireSuccessBody<ForecastResponse>()
+        }
+        (fallbackResult.exceptionOrNull() as? CancellationException)?.let { throw it }
+        val fallback = fallbackResult.getOrNull() ?: return hourly to daily
 
         val fbHours = parseHourly(fallback.hourly).associateBy { it.timeMillis }
         val fbDays = parseDaily(fallback.daily).associateBy { it.startMillis }
@@ -312,7 +312,7 @@ class OpenMeteoProvider(
             parameter("forecast_hours", COMPARISON_HOURS)
             parameter("timezone", "auto")
             parameter("timeformat", "unixtime")
-        }.body()
+        }.requireSuccessBody()
 
         val current = response.current
         val hourly = response.hourly
@@ -400,26 +400,17 @@ class OpenMeteoProvider(
             }
         }.orEmpty()
 
-    private fun parseDailyIsoToEpochMillis(iso: String?, utcOffsetSeconds: Int): Long? {
-        if (iso.isNullOrBlank()) return null
-        return runCatching {
-            val ldt = LocalDateTime.parse(iso)
-            val offset = ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
-            ldt.toInstant(offset).toEpochMilli()
-        }.getOrNull()
-    }
-
     suspend fun searchCities(query: String, languageTag: String): List<CitySearchResult> {
         val trimmed = query.trim()
         if (trimmed.length < 2) return emptyList()
 
-        val lang = if (languageTag.startsWith("tr")) "tr" else "en"
+        val lang = if (languageTag.startsWith("tr", ignoreCase = true)) "tr" else "en"
         val response: GeocodingResponse = httpClient.get("https://geocoding-api.open-meteo.com/v1/search") {
             parameter("name", trimmed)
             parameter("count", 10)
             parameter("language", lang)
             parameter("format", "json")
-        }.body()
+        }.requireSuccessBody()
 
         val displayLocale = Locale.forLanguageTag(lang)
         return response.results.orEmpty().map { item ->
@@ -433,6 +424,18 @@ class OpenMeteoProvider(
         }
     }
 
+    private suspend inline fun <reified T> HttpResponse.requireSuccessBody(): T {
+        if (!status.isSuccess()) {
+            val message = "Open-Meteo returned $status"
+            if (status.value == 429 || status.value in 500..599) {
+                throw RetryableHttpException(status.value, message)
+            }
+            throw HttpStatusException(status.value, message)
+        }
+        return body()
+    }
+
+    @Suppress("unused")
     @Serializable
     internal data class OpenMeteoResponse(
         @SerialName("utc_offset_seconds") val utcOffsetSeconds: Int = 0,
@@ -440,19 +443,21 @@ class OpenMeteoProvider(
         val daily: DailyBlock? = null
     )
 
+    @Suppress("unused")
     @Serializable
     internal data class DailyBlock(
-        val sunrise: List<String> = emptyList(),
-        val sunset: List<String> = emptyList()
+        val sunrise: List<String?> = emptyList(),
+        val sunset: List<String?> = emptyList()
     )
 
+    @Suppress("unused")
     @Serializable
     internal data class CurrentBlock(
         @SerialName("temperature_2m") val temperature2m: Double,
         @SerialName("weather_code") val weatherCode: Int,
         @SerialName("is_day") val isDay: Int,
-        @SerialName("cloud_cover") val cloudCover: Int = 0,
-        @SerialName("wind_speed_10m") val windSpeed10m: Double = 0.0,
+        @SerialName("cloud_cover") val cloudCover: Int? = null,
+        @SerialName("wind_speed_10m") val windSpeed10m: Double? = null,
         @SerialName("wind_direction_10m") val windDirection10m: Double? = null
     )
 
@@ -472,8 +477,8 @@ class OpenMeteoProvider(
         @SerialName("pressure_msl") val pressureMsl: Double? = null,
         @SerialName("weather_code") val weatherCode: Int,
         @SerialName("is_day") val isDay: Int,
-        @SerialName("cloud_cover") val cloudCover: Int = 0,
-        @SerialName("wind_speed_10m") val windSpeed10m: Double = 0.0,
+        @SerialName("cloud_cover") val cloudCover: Int? = null,
+        @SerialName("wind_speed_10m") val windSpeed10m: Double? = null,
         @SerialName("wind_direction_10m") val windDirection10m: Double? = null,
         @SerialName("wind_gusts_10m") val windGusts10m: Double? = null,
         @SerialName("dew_point_2m") val dewPoint2m: Double? = null,

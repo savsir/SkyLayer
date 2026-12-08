@@ -115,17 +115,28 @@ class LocationTracker(private val context: Context) {
         null
     }
 
-    private fun Location.ageMillis(): Long =
-        (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L
+    private fun Location.ageMillis(): Long {
+        if (elapsedRealtimeNanos <= 0L) return Long.MAX_VALUE
+        val age = (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L
+        return if (age >= 0L) age else Long.MAX_VALUE
+    }
 
-    suspend fun resolveCityName(latitude: Double, longitude: Double): String =
+    suspend fun resolveCityName(
+        latitude: Double,
+        longitude: Double,
+        languageTag: String = ""
+    ): String =
         withContext(Dispatchers.IO) {
             if (!Geocoder.isPresent()) return@withContext ""
             // The language picked in SkyLayer's settings, not the system one, so the city name
             // matches the rest of the UI (also when the background sync resolves it)
-            val locale = AppCompatDelegate.getApplicationLocales()[0] ?: Locale.getDefault()
+            val locale = if (languageTag.isNotBlank()) {
+                Locale.forLanguageTag(languageTag)
+            } else {
+                AppCompatDelegate.getApplicationLocales()[0] ?: Locale.getDefault()
+            }
             val geocoder = Geocoder(context, locale)
-            runCatching {
+            try {
                 val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     // The listener may never be called back at all; never wait for it forever
                     withTimeoutOrNull(GEOCODE_TIMEOUT_MS) {
@@ -157,11 +168,15 @@ class LocationTracker(private val context: Context) {
                     }.orEmpty()
                 }
                 val address = addresses.firstOrNull()
-                address?.locality
-                    ?: address?.subAdminArea
-                    ?: address?.adminArea
+                address?.locality.takeIf { !it.isNullOrBlank() }
+                    ?: address?.subAdminArea.takeIf { !it.isNullOrBlank() }
+                    ?: address?.adminArea.takeIf { !it.isNullOrBlank() }
                     ?: ""
-            }.getOrDefault("")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
         }
 
     private companion object {

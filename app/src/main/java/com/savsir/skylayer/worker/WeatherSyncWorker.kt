@@ -16,9 +16,9 @@ import androidx.work.WorkerParameters
 import com.savsir.skylayer.AppEnvironment
 import com.savsir.skylayer.SkyLayerApp
 import com.savsir.skylayer.SkyLayerContainer
+import com.savsir.skylayer.data.weather.RetryableHttpException
 import com.savsir.skylayer.domain.model.SyncInterval
 import com.savsir.skylayer.domain.model.WeatherAlertEvaluator
-import com.savsir.skylayer.widget.WeatherWidget
 import com.savsir.skylayer.widget.WeatherWidgetReceiver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -35,15 +35,29 @@ class WeatherSyncWorker(
         val settings = container.preferences.snapshotFlow.first().settings
         val notifier = container.alertNotifier
 
-        val hasWidget = WeatherWidget.isPlaced(applicationContext)
+        val wallpaperActive = AppEnvironment.isSkyLayerWallpaperActive(applicationContext)
+        val alertsActive = settings.enabledAlerts.isNotEmpty() && notifier.canNotify()
+        val activeWidgetIds = AppWidgetManager.getInstance(applicationContext)
+            .getAppWidgetIds(ComponentName(applicationContext, WeatherWidgetReceiver::class.java))
+            .toHashSet()
+        val hasWidget = activeWidgetIds.isNotEmpty()
 
         // Nobody sees the weather while SkyLayer is neither the wallpaper nor a widget and no alert
         // could be sent: skip the network and location request. Opening the app refreshes on its
         // own, and so does the next run once applied.
-        if (!AppEnvironment.isSkyLayerWallpaperActive(applicationContext) &&
-            !hasWidget &&
-            !(settings.enabledAlerts.isNotEmpty() && notifier.canNotify())
-        ) {
+        if (!wallpaperActive && !hasWidget && !alertsActive) {
+            return Result.success()
+        }
+
+        val widgetPlaces = if (hasWidget) {
+            container.preferences.widgetPlacesFlow.first()
+        } else {
+            emptyMap()
+        }
+        // When all widgets are bound to saved places and neither wallpaper nor alerts need current
+        // location weather, only refresh those saved places.
+        if (!wallpaperActive && !alertsActive && activeWidgetIds.all { it in widgetPlaces }) {
+            refreshWidgetPlaces(container, activeWidgetIds, widgetPlaces)
             return Result.success()
         }
 
@@ -52,24 +66,29 @@ class WeatherSyncWorker(
             sendAlerts(container)
         }
         if (hasWidget) {
-            refreshWidgetPlaces(container)
+            refreshWidgetPlaces(container, activeWidgetIds, widgetPlaces)
         }
         return currentResult.fold(
             onSuccess = { Result.success() },
             onFailure = { error ->
-                // Only network trouble is worth an early retry. Without a location (no permission,
-                // no city) retrying cannot help; the next periodic run tries again anyway.
-                if (error is IOException) Result.retry() else Result.failure()
+                // Only transient network/HTTP trouble is worth an early retry (up to MAX_RETRY_ATTEMPTS).
+                if ((error is IOException || error is RetryableHttpException) &&
+                    runAttemptCount < MAX_RETRY_ATTEMPTS
+                ) {
+                    Result.retry()
+                } else {
+                    Result.failure()
+                }
             }
         )
     }
 
     /** Refreshes each distinct saved place bound to an active home screen widget, and prunes stale bindings. */
-    private suspend fun refreshWidgetPlaces(container: SkyLayerContainer) {
-        val activeWidgetIds = AppWidgetManager.getInstance(applicationContext)
-            .getAppWidgetIds(ComponentName(applicationContext, WeatherWidgetReceiver::class.java))
-            .toHashSet()
-        val widgetPlaces = container.preferences.widgetPlacesFlow.first()
+    private suspend fun refreshWidgetPlaces(
+        container: SkyLayerContainer,
+        activeWidgetIds: Set<Int>,
+        widgetPlaces: Map<Int, String>
+    ) {
         val staleIds = widgetPlaces.keys.filter { it !in activeWidgetIds }.toIntArray()
         if (staleIds.isNotEmpty()) {
             container.preferences.removeWidgetPlaces(staleIds)
@@ -85,12 +104,10 @@ class WeatherSyncWorker(
             .filter { it.id in boundPlaceIds }
             .distinctBy { it.id }
         for (place in placesToRefresh) {
-            runCatching {
-                container.weatherRepository.refreshPlace(place)
-            }.onFailure { error ->
-                if (error is CancellationException) throw error
-                Log.w(TAG, "could not refresh widget place ${place.id}", error)
-            }
+            container.weatherRepository.refreshPlace(place)
+                .onFailure { error ->
+                    Log.w(TAG, "could not refresh widget place ${place.id}", error)
+                }
         }
     }
 
@@ -106,6 +123,7 @@ class WeatherSyncWorker(
             if (settings.enabledAlerts.isEmpty() || !notifier.canNotify()) return
             val forecast = container.preferences.forecastFlow.first() ?: return
             val now = System.currentTimeMillis()
+            if (now - forecast.updatedAtMillis > MAX_ALERT_FORECAST_AGE_MS) return
             val alerts = WeatherAlertEvaluator.evaluate(
                 weather = snapshot.weather,
                 forecast = forecast,
@@ -118,8 +136,8 @@ class WeatherSyncWorker(
                 thresholds = settings.alertThresholds
             )
             if (alerts.isEmpty()) return
-            notifier.show(alerts, settings, forecast.utcOffsetSeconds)
-            container.preferences.markAlertsSent(alerts.map { it.type }, now)
+            val posted = notifier.show(alerts, settings, forecast.utcOffsetSeconds)
+            container.preferences.markAlertsSent(posted, now)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -131,6 +149,8 @@ class WeatherSyncWorker(
         private const val TAG = "WeatherSyncWorker"
         private const val WORK_NAME = "skylayer_periodic_weather_sync"
         private const val REFRESH_NOW_WORK_NAME = "skylayer_weather_refresh_now"
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val MAX_ALERT_FORECAST_AGE_MS = 6 * 3_600_000L
 
         /** One sync as soon as there is a network, e.g. for a widget that was just placed. */
         fun refreshNow(context: Context) {

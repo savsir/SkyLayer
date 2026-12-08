@@ -92,7 +92,7 @@ object WeatherCodeMapper {
             500, 501, 520, 521 -> WeatherEffectType.RAIN
             // Freezing rain, sleet, shower sleet, rain and snow (checked before the ranges)
             511, in 611..616 -> WeatherEffectType.SLEET
-            in 502..511, in 522..531 -> WeatherEffectType.HEAVY_RAIN
+            in 502..504, in 522..531 -> WeatherEffectType.HEAVY_RAIN
             in 600..699 -> WeatherEffectType.SNOW
             in 700..799 -> WeatherEffectType.FOG
             800 -> if (isDaylight) WeatherEffectType.CLEAR_DAY else WeatherEffectType.CLEAR_NIGHT
