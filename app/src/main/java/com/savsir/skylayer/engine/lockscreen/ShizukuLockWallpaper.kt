@@ -13,6 +13,8 @@ import android.util.Log
 import com.savsir.skylayer.data.local.SkyLayerPreferences
 import com.savsir.skylayer.engine.SkyLayerWallpaperService
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
@@ -38,6 +40,7 @@ object ShizukuLockWallpaper {
 
     private const val TAG = "SkyLayerLockShizuku"
     const val PERMISSION_REQUEST_CODE = 4711
+    private val reassertMutex = Mutex()
 
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     const val SHIZUKU_DOWNLOAD_URL = "https://shizuku.rikka.app/download/"
@@ -120,7 +123,8 @@ object ShizukuLockWallpaper {
     /**
      * Removes SkyLayer from the lock screen, so it follows the home screen again. Only touches the
      * lock wallpaper when it is still ours (checkable on API 34+); otherwise the user already
-     * replaced it and only the setting is cleared.
+     * replaced it and only the setting is cleared. On API < 34, [isLockOurs] returns null so
+     * `WallpaperManager.clear(FLAG_LOCK)` is called directly.
      */
     suspend fun remove(context: Context, prefs: SkyLayerPreferences) {
         if (isLockOurs(context) != false) {
@@ -145,24 +149,29 @@ object ShizukuLockWallpaper {
      *
      * Blocking IPC — call off the main thread. Returns whether the feature is still enabled.
      */
-    suspend fun reassertIfNeeded(context: Context, prefs: SkyLayerPreferences): Boolean {
-        if (!prefs.isLockShizukuEnabled()) return false
-        val boot = bootCount(context)
-        if (boot != prefs.getLockShizukuBootCount()) {
-            // Not granted yet (Shizuku not started since boot): try again on the next app open
-            if (!isPermissionGranted()) return true
-            val result = apply(context)
-            Log.i(TAG, "re-bind after reboot -> $result")
-            if (result is Result.Success) prefs.setLockShizukuBootCount(boot)
-            return true
+    suspend fun reassertIfNeeded(context: Context, prefs: SkyLayerPreferences): Boolean =
+        reassertMutex.withLock {
+            if (!prefs.isLockShizukuEnabled()) return@withLock false
+            val boot = bootCount(context)
+            if (boot != prefs.getLockShizukuBootCount()) {
+                if (isLockOurs(context) == true) {
+                    prefs.setLockShizukuBootCount(boot)
+                    return@withLock true
+                }
+                // Not granted yet (Shizuku not started since boot): try again on the next app open
+                if (!isPermissionGranted()) return@withLock true
+                val result = apply(context)
+                Log.i(TAG, "re-bind after reboot -> $result")
+                if (result is Result.Success) prefs.setLockShizukuBootCount(boot)
+                return@withLock true
+            }
+            if (isLockOurs(context) == false) {
+                prefs.setLockShizukuEnabled(false)
+                prefs.setLockShizukuBootCount(null)
+                return@withLock false
+            }
+            true
         }
-        if (isLockOurs(context) == false) {
-            prefs.setLockShizukuEnabled(false)
-            prefs.setLockShizukuBootCount(null)
-            return false
-        }
-        return true
-    }
 
     /** Whether the lock screen currently shows SkyLayer; null when it cannot be read (< API 34). */
     private fun isLockOurs(context: Context): Boolean? {
@@ -216,6 +225,8 @@ object ShizukuLockWallpaper {
         }
         val ordered = methods.sortedWith(
             compareByDescending<Method> { it.name == "setWallpaperComponentChecked" }
+                .thenByDescending { it.parameterTypes.firstOrNull()?.name == "android.app.wallpaper.WallpaperDescription" }
+                .thenByDescending { it.parameterTypes.firstOrNull() == ComponentName::class.java }
         )
         var lastError: Throwable? = null
         for (m in ordered) {

@@ -3,6 +3,7 @@ package com.savsir.skylayer.engine.lockscreen
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.savsir.skylayer.SkyLayerApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -28,6 +29,8 @@ class LockWallpaperBootReceiver : BroadcastReceiver() {
                 if (!prefs.isLockShizukuEnabled()) return@launch
                 if (!ShizukuLockWallpaper.awaitBinder(BINDER_WAIT_MS)) return@launch
                 ShizukuLockWallpaper.reassertIfNeeded(app, prefs)
+            } catch (e: Exception) {
+                Log.w("LockWallpaperBoot", "boot reassert failed", e)
             } finally {
                 pending.finish()
             }
@@ -35,7 +38,7 @@ class LockWallpaperBootReceiver : BroadcastReceiver() {
     }
 
     private companion object {
-        // Well under the ~60 s limit for a background broadcast handled with goAsync()
-        const val BINDER_WAIT_MS = 30_000L
+        // Keep well inside background broadcast timeout limits for goAsync().
+        const val BINDER_WAIT_MS = 6_000L
     }
 }

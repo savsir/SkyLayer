@@ -42,13 +42,15 @@ internal class EffectClipStore(private val context: Context) {
      * transient problem (surface race, memory pressure) does not disable it until the next update.
      */
     fun markVideoUnsupported() {
-        if (videoUnsupported) return
-        videoUnsupported = true
-        val failedSessions = prefs.getInt(KEY_FAILED_SESSIONS, 0) + 1
-        prefs.edit()
-            .putInt(KEY_FAILED_SESSIONS, failedSessions)
-            .putBoolean(KEY_UNSUPPORTED, failedSessions >= MAX_FAILED_SESSIONS)
-            .apply()
+        synchronized(lock) {
+            if (videoUnsupported) return
+            videoUnsupported = true
+            val failedSessions = prefs.getInt(KEY_FAILED_SESSIONS, 0) + 1
+            prefs.edit()
+                .putInt(KEY_FAILED_SESSIONS, failedSessions)
+                .putBoolean(KEY_UNSUPPORTED, failedSessions >= MAX_FAILED_SESSIONS)
+                .apply()
+        }
     }
 
     private fun detectUnsupported(): Boolean {
@@ -62,7 +64,7 @@ internal class EffectClipStore(private val context: Context) {
                 .putString(KEY_CHECKED_BUILD, buildStamp)
                 .putBoolean(KEY_UNSUPPORTED, false)
                 .putInt(KEY_FAILED_SESSIONS, 0)
-                .commit()
+                .apply()
             return false
         }
         return prefs.getBoolean(KEY_UNSUPPORTED, false)
@@ -90,6 +92,7 @@ internal class EffectClipStore(private val context: Context) {
         snapshot: SkyLayerSnapshot,
         width: Int,
         height: Int,
+        nowMillis: Long = System.currentTimeMillis(),
         onDone: (file: File?, retryLater: Boolean) -> Unit
     ) {
         synchronized(lock) {
@@ -104,7 +107,7 @@ internal class EffectClipStore(private val context: Context) {
             var stalled = false
             val file = cached(key) ?: if (videoUnsupported) null else {
                 directory.mkdirs()
-                when (val outcome = RemoteClipBaker.bake(context, snapshot, width, height, fileFor(key))) {
+                when (val outcome = RemoteClipBaker.bake(context, snapshot, width, height, fileFor(key), nowMillis)) {
                     is RemoteClipBaker.Outcome.Baked -> {
                         onBakeSucceeded()
                         val baked = fileFor(key)

@@ -21,6 +21,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -62,11 +63,17 @@ class ClipBakeService : Service() {
                     SkyLayerSnapshot.serializer(),
                     requireNotNull(data.getString(KEY_SNAPSHOT)) { "no snapshot" }
                 )
+                val nowMillis = if (data.containsKey(KEY_NOW_MILLIS)) {
+                    data.getLong(KEY_NOW_MILLIS)
+                } else {
+                    System.currentTimeMillis()
+                }
                 val result = EffectClipBaker(applicationContext, WallpaperStorage(applicationContext)).bake(
                     snapshot = snapshot,
                     width = data.getInt(KEY_WIDTH),
                     height = data.getInt(KEY_HEIGHT),
-                    outFile = File(requireNotNull(data.getString(KEY_OUT_PATH)) { "no output path" })
+                    outFile = File(requireNotNull(data.getString(KEY_OUT_PATH)) { "no output path" }),
+                    frozenNowMillis = nowMillis
                 )
                 Bundle().apply {
                     putInt(KEY_STATUS, STATUS_OK)
@@ -106,6 +113,7 @@ class ClipBakeService : Service() {
         const val KEY_WIDTH = "width"
         const val KEY_HEIGHT = "height"
         const val KEY_OUT_PATH = "out_path"
+        const val KEY_NOW_MILLIS = "now_millis"
         const val KEY_STATUS = "status"
         const val KEY_MIME = "mime"
         const val KEY_ENCODED_FRAMES = "encoded_frames"
@@ -133,9 +141,21 @@ internal object RemoteClipBaker {
     /** Long enough for the asset bake (up to 20 s) plus a 15 s cycle produced in real time. */
     private const val BAKE_TIMEOUT_MS = 90_000L
 
-    private val replyThread by lazy { HandlerThread("SkyLayerBakeReply").apply { start() } }
+    private val replyThread by lazy {
+        HandlerThread("SkyLayerBakeReply").apply {
+            isDaemon = true
+            start()
+        }
+    }
 
-    fun bake(context: Context, snapshot: SkyLayerSnapshot, width: Int, height: Int, outFile: File): Outcome {
+    fun bake(
+        context: Context,
+        snapshot: SkyLayerSnapshot,
+        width: Int,
+        height: Int,
+        outFile: File,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Outcome {
         val app = context.applicationContext
         val outcome = AtomicReference<Outcome?>(null)
         val done = CountDownLatch(1)
@@ -171,17 +191,21 @@ internal object RemoteClipBaker {
                 putInt(ClipBakeService.KEY_WIDTH, width)
                 putInt(ClipBakeService.KEY_HEIGHT, height)
                 putString(ClipBakeService.KEY_OUT_PATH, outFile.absolutePath)
+                putLong(ClipBakeService.KEY_NOW_MILLIS, nowMillis)
             }
         }
 
         val deathRecipient = IBinder.DeathRecipient { finish(Outcome.Failed("bake process died")) }
         val boundBinder = AtomicReference<IBinder?>(null)
+        val sent = AtomicBoolean(false)
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder) {
                 boundBinder.set(service)
                 try {
                     service.linkToDeath(deathRecipient, 0)
-                    Messenger(service).send(request)
+                    if (outcome.get() == null && sent.compareAndSet(false, true)) {
+                        Messenger(service).send(request)
+                    }
                 } catch (e: RemoteException) {
                     finish(Outcome.Failed("bake process unreachable: $e"))
                 }
@@ -209,7 +233,7 @@ internal object RemoteClipBaker {
         }
         try {
             if (!done.await(BAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                finish(Outcome.Failed("bake timed out after $BAKE_TIMEOUT_MS ms"))
+                finish(Outcome.Stalled("bake timed out after $BAKE_TIMEOUT_MS ms"))
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

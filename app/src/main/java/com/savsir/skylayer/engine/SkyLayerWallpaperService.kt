@@ -24,10 +24,12 @@ import com.savsir.skylayer.domain.model.EffectDuration
 import com.savsir.skylayer.domain.model.MoonPhase
 import com.savsir.skylayer.domain.model.SkyCalendar
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
+import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherState
 import com.savsir.skylayer.engine.canvas.CanvasWallpaperEngine
 import com.savsir.skylayer.engine.canvas.CssWeatherOverlayRenderer
+import com.savsir.skylayer.engine.canvas.RenderPolicy
 import com.savsir.skylayer.engine.video.VideoWallpaperPresenter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -49,14 +53,19 @@ class SkyLayerWallpaperService : WallpaperService() {
         private val appContainer
             get() = (applicationContext as SkyLayerApp).container
 
-        private val renderer = CssWeatherOverlayRenderer(
-            context = applicationContext,
-            storage = appContainer.wallpaperStorage,
-            autoFadeEnabled = true,
-            usePreviewOverride = false,
-            smoothPrecipitation = true
-        )
-        private val canvasEngine = CanvasWallpaperEngine(renderer)
+        private val rendererDelegate = lazy {
+            CssWeatherOverlayRenderer(
+                context = applicationContext,
+                storage = appContainer.wallpaperStorage,
+                autoFadeEnabled = true,
+                usePreviewOverride = false,
+                smoothPrecipitation = true
+            )
+        }
+        private val renderer: CssWeatherOverlayRenderer by rendererDelegate
+        private val canvasEngineDelegate = lazy { CanvasWallpaperEngine(renderer) }
+        private val canvasEngine: CanvasWallpaperEngine by canvasEngineDelegate
+        private fun canvasEngineInitialized(): Boolean = canvasEngineDelegate.isInitialized()
         private val coordinator = WallpaperEffectCoordinator()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -72,6 +81,8 @@ class SkyLayerWallpaperService : WallpaperService() {
         private var surfaceHeight: Int = 0
         private var snapshotJob: Job? = null
         private var thermalJob: Job? = null
+        private var latestSnapshot: SkyLayerSnapshot? = null
+        private var latestThermalLevel: Int = RenderPolicy.THERMAL_NORMAL
         private var lastEffectDuration: EffectDuration? = null
         private var batteryAdaptiveEnabled: Boolean = true
         private var replayOnHomeReturn: Boolean = false
@@ -108,6 +119,13 @@ class SkyLayerWallpaperService : WallpaperService() {
 
         private val screenStateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_TIME_CHANGED,
+                    Intent.ACTION_TIMEZONE_CHANGED -> {
+                        refreshClock()
+                        return
+                    }
+                }
                 val placement = resolvePlacement()
                 val action = when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> coordinator.onScreenOff(placement)
@@ -119,6 +137,9 @@ class SkyLayerWallpaperService : WallpaperService() {
                     else -> EffectAction.NONE
                 }
                 applyEffectAction(action)
+                if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                    refreshClock()
+                }
             }
         }
 
@@ -141,7 +162,8 @@ class SkyLayerWallpaperService : WallpaperService() {
             appContainer.thermalMonitor.acquire()
             thermalJob = scope.launch {
                 appContainer.thermalMonitor.level.collect { level ->
-                    canvasEngine.setThermalLevel(level)
+                    latestThermalLevel = level
+                    if (canvasEngineInitialized()) canvasEngine.setThermalLevel(level)
                     withVideoPresenter { setThermalLevel(level) }
                 }
             }
@@ -164,6 +186,8 @@ class SkyLayerWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
             }
             ContextCompat.registerReceiver(
                 this@SkyLayerWallpaperService,
@@ -181,16 +205,29 @@ class SkyLayerWallpaperService : WallpaperService() {
             )
 
             snapshotJob = scope.launch {
-                appContainer.preferences.snapshotFlow.collectLatest { snapshot ->
+                appContainer.preferences.snapshotFlow
+                    .map { snap ->
+                        snap.copy(
+                            settings = UserSettings(
+                                effectDuration = snap.settings.effectDuration,
+                                replayOnHomeReturn = snap.settings.replayOnHomeReturn
+                            )
+                        )
+                    }
+                    .distinctUntilChanged()
+                    .collectLatest { snapshot ->
+                    latestSnapshot = snapshot
                     batteryAdaptiveEnabled = snapshot.config.batterySaverAdaptive
                     replayOnHomeReturn = snapshot.settings.replayOnHomeReturn
                     val durationChanged = lastEffectDuration != null &&
                         lastEffectDuration != snapshot.settings.effectDuration
                     lastEffectDuration = snapshot.settings.effectDuration
-                    renderer.updateSnapshot(snapshot)
+                    if (videoPresenter == null || rendererDelegate.isInitialized()) {
+                        renderer.updateSnapshot(snapshot)
+                    }
                     withVideoPresenter { updateSnapshot(snapshot) }
                     refreshWallpaperColors(snapshot)
-                    if (durationChanged) {
+                    if (durationChanged && engineVisible) {
                         val action = coordinator.onDurationSettingChanged(
                             placement = resolvePlacement(),
                             isInteractive = isScreenInteractive(),
@@ -198,7 +235,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                         )
                         applyEffectAction(action)
                     }
-                    canvasEngine.requestRender()
+                    if (canvasEngineInitialized()) canvasEngine.requestRender()
                     refreshPowerSaveState()
 
                     // The light phase (golden, twilight, day/night), the moon and the drops left
@@ -220,8 +257,7 @@ class SkyLayerWallpaperService : WallpaperService() {
                             SkyCalendar.nextEclipseChangeAt(now)
                         ).min()
                         delay((nextChange - System.currentTimeMillis()).coerceAtLeast(0L) + DAYLIGHT_FLIP_MARGIN_MS)
-                        canvasEngine.requestRender()
-                        withVideoPresenter { onClockChanged() }
+                        refreshClock()
                     }
                 }
             }
@@ -246,7 +282,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             val storage = appContainer.wallpaperStorage
             val metrics = resources.displayMetrics
             colorsJob = scope.launch {
-                val colors = withContext(Dispatchers.Default) {
+                val colors = withContext(Dispatchers.IO) {
                     runCatching { computeDayColors(snapshot, storage, metrics.widthPixels, metrics.heightPixels) }
                         .onFailure { Log.w(TAG, "wallpaper colors could not be computed", it) }
                         .getOrNull()
@@ -349,7 +385,7 @@ class SkyLayerWallpaperService : WallpaperService() {
             super.onSurfaceDestroyed(holder)
             currentHolder = null
             withVideoPresenter { onSurfaceDestroyed() }
-            canvasEngine.onSurfaceDestroyed()
+            if (canvasEngineInitialized()) canvasEngine.onSurfaceDestroyed()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -367,9 +403,10 @@ class SkyLayerWallpaperService : WallpaperService() {
             applyEffectAction(action)
             if (visible) {
                 refreshPowerSaveState()
+                refreshClock()
             }
             withVideoPresenter { setVisible(visible) }
-            canvasEngine.setVisible(visible)
+            if (canvasEngineInitialized()) canvasEngine.setVisible(visible)
         }
 
         override fun onDestroy() {
@@ -382,7 +419,11 @@ class SkyLayerWallpaperService : WallpaperService() {
             scope.cancel()
             withVideoPresenter { release() }
             videoPresenter = null
-            canvasEngine.release()
+            if (canvasEngineInitialized()) {
+                canvasEngine.release()
+            } else if (rendererDelegate.isInitialized()) {
+                renderer.release()
+            }
             super.onDestroy()
         }
 
@@ -396,6 +437,13 @@ class SkyLayerWallpaperService : WallpaperService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 presenter.release()
             }
+            latestSnapshot?.let { renderer.updateSnapshot(it) }
+            if (engineVisible && isScreenInteractive()) {
+                renderer.restartEffects()
+            } else {
+                renderer.stopEffects()
+            }
+            canvasEngine.setThermalLevel(latestThermalLevel)
             canvasEngine.start()
             val holder = currentHolder
             if (holder != null) {
@@ -440,15 +488,19 @@ class SkyLayerWallpaperService : WallpaperService() {
                 val flags = if (cachedWallpaperFlags != 0) cachedWallpaperFlags else wallpaperFlags
                 val hasSystemFlag = (flags and WallpaperManager.FLAG_SYSTEM) != 0
                 val hasLockFlag = (flags and WallpaperManager.FLAG_LOCK) != 0
+                when {
+                    hasSystemFlag && hasLockFlag -> return WallpaperPlacement.BOTH
+                    hasLockFlag -> return WallpaperPlacement.LOCK_ONLY
+                    hasSystemFlag -> return WallpaperPlacement.SYSTEM_ONLY
+                }
+
                 val sysInfo = runCatching { wm.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM) }.getOrNull()
                 val lockInfo = runCatching { wm.getWallpaperInfo(WallpaperManager.FLAG_LOCK) }.getOrNull()
                 val sysIsOurs = isOurWallpaper(sysInfo)
                 val lockIsOurs = isOurWallpaper(lockInfo)
 
                 return when {
-                    (hasSystemFlag && hasLockFlag) || (sysIsOurs && lockIsOurs) -> WallpaperPlacement.BOTH
-                    hasLockFlag -> WallpaperPlacement.LOCK_ONLY
-                    hasSystemFlag -> WallpaperPlacement.SYSTEM_ONLY
+                    sysIsOurs && lockIsOurs -> WallpaperPlacement.BOTH
                     lockIsOurs -> WallpaperPlacement.LOCK_ONLY
                     sysIsOurs -> {
                         val hasSeparateLock = wm.getWallpaperId(WallpaperManager.FLAG_LOCK) > 0 || lockInfo != null
@@ -477,10 +529,15 @@ class SkyLayerWallpaperService : WallpaperService() {
             return keyguardManager?.isKeyguardLocked == true
         }
 
+        private fun refreshClock() {
+            if (canvasEngineInitialized()) canvasEngine.requestRender()
+            withVideoPresenter { onClockChanged() }
+        }
+
         private fun refreshPowerSaveState() {
             val isPowerSave = powerManager?.isPowerSaveMode == true
             val lowPower = batteryAdaptiveEnabled && isPowerSave
-            canvasEngine.setLowPowerMode(lowPower)
+            if (canvasEngineInitialized()) canvasEngine.setLowPowerMode(lowPower)
             withVideoPresenter { setLowPowerMode(lowPower) }
         }
 

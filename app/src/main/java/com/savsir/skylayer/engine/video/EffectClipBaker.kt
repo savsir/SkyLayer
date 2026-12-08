@@ -45,11 +45,18 @@ internal class EffectClipBaker(
         val bakeMs: Long
     )
 
-    fun bake(snapshot: SkyLayerSnapshot, width: Int, height: Int, outFile: File): Result {
+    fun bake(
+        snapshot: SkyLayerSnapshot,
+        width: Int,
+        height: Int,
+        outFile: File,
+        frozenNowMillis: Long = System.currentTimeMillis()
+    ): Result {
         // Video encoders need even dimensions
         val w = (width and 1.inv()).coerceAtLeast(2)
         val h = (height and 1.inv()).coerceAtLeast(2)
         val startedMs = SystemClock.elapsedRealtime()
+        val frozenSnapshot = snapshot.copy(clockOverrideMillis = frozenNowMillis)
 
         var fakeNowNs = CLOCK_BASE_NS
         val renderer = CssWeatherOverlayRenderer(
@@ -61,69 +68,89 @@ internal class EffectClipBaker(
             offlineBake = true,
             clockNs = { fakeNowNs }
         )
-        renderer.updateSnapshot(snapshot)
-        // Cloud textures are large and CPU-baked; slow devices need a while for the first bake
-        renderer.awaitEffectAssets(timeoutMs = 20_000L)
-
-        val (codec, mime) = createEncoder(w, h)
-            ?: error("No hardware encoder accepts ${w}x$h @ $FPS fps")
         val tmpFile = File(outFile.parentFile, outFile.name + ".tmp")
         tmpFile.delete()
 
+        var codec: MediaCodec? = null
         var inputSurface: Surface? = null
         var muxer: MediaMuxer? = null
         val drain = DrainState()
         var drawn = 0
+        var muxerStopped = false
+        val mime: String
+        val encW: Int
+        val encH: Int
         try {
-            inputSurface = codec.createInputSurface()
-            codec.start()
-            muxer = MediaMuxer(tmpFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-            val wallStartNs = System.nanoTime()
-            var tailFramesLeft = TAIL_FRAMES
-            while (drawn < MAX_FRAMES) {
-                awaitEncoderRoom(codec, muxer, drain, drawn)
-                fakeNowNs = CLOCK_BASE_NS + LEAD_IN_START_NS + drawn * FRAME_NS
-                val canvas = inputSurface.lockHardwareCanvas()
-                val keepAnimating = try {
-                    renderer.drawFrame(canvas, w, h)
-                } finally {
-                    inputSurface.unlockCanvasAndPost(canvas)
+            try {
+                renderer.updateSnapshot(frozenSnapshot)
+                // Cloud textures are large and CPU-baked; slow devices need a while for the first bake
+                check(renderer.awaitEffectAssets(timeoutMs = 20_000L)) {
+                    "Timed out waiting for weather effect assets"
                 }
-                drain.postTimesNs[drawn] = System.nanoTime()
-                drain.postedFrames = drawn + 1
-                drawn++
-                drainEncoder(codec, muxer, drain, endOfStream = false)
 
-                // The cycle is over once the renderer stops asking for frames; keep a few plain
-                // wallpaper frames so the clip ends on the untouched image.
-                if (!keepAnimating && --tailFramesLeft <= 0) break
+                val encoder = createEncoder(w, h)
+                    ?: error("No hardware encoder accepts ${w}x$h @ $FPS fps")
+                codec = encoder.codec
+                mime = encoder.mime
+                encW = encoder.width
+                encH = encoder.height
 
-                val sleepNs = wallStartNs + drawn * FRAME_NS - System.nanoTime()
-                if (sleepNs > 0L) Thread.sleep(sleepNs / 1_000_000L, (sleepNs % 1_000_000L).toInt())
+                inputSurface = codec.createInputSurface()
+                codec.start()
+                muxer = MediaMuxer(tmpFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+                val wallStartNs = System.nanoTime()
+                var tailFramesLeft = TAIL_FRAMES
+                while (drawn < MAX_FRAMES) {
+                    awaitEncoderRoom(codec, muxer, drain, drawn)
+                    fakeNowNs = CLOCK_BASE_NS + LEAD_IN_START_NS + drawn * FRAME_NS
+                    val canvas = inputSurface.lockHardwareCanvas()
+                    val keepAnimating = try {
+                        renderer.drawFrame(canvas, encW, encH)
+                    } finally {
+                        inputSurface.unlockCanvasAndPost(canvas)
+                    }
+                    drain.postTimesNs[drawn] = System.nanoTime()
+                    drain.postedFrames = drawn + 1
+                    drawn++
+                    drainEncoder(codec, muxer, drain, endOfStream = false)
+
+                    // The cycle is over once the renderer stops asking for frames; keep a few plain
+                    // wallpaper frames so the clip ends on the untouched image.
+                    if (!keepAnimating && --tailFramesLeft <= 0) break
+
+                    val sleepNs = wallStartNs + drawn * FRAME_NS - System.nanoTime()
+                    if (sleepNs > 0L) Thread.sleep(sleepNs / 1_000_000L, (sleepNs % 1_000_000L).toInt())
+                }
+
+                codec.signalEndOfInputStream()
+                drainEncoder(codec, muxer, drain, endOfStream = true)
+                if (drain.muxerStarted) {
+                    muxer.stop()
+                    muxerStopped = true
+                }
+            } finally {
+                if (drain.muxerStarted && !muxerStopped) runCatching { muxer?.stop() }
+                runCatching { muxer?.release() }
+                runCatching { codec?.stop() }
+                runCatching { codec?.release() }
+                runCatching { inputSurface?.release() }
+                // Hardware canvas frames are rendered asynchronously on the RenderThread; recycling the
+                // bitmaps here would free pixels it may still read and crash the whole process.
+                renderer.release()
             }
 
-            codec.signalEndOfInputStream()
-            drainEncoder(codec, muxer, drain, endOfStream = true)
+            check(muxerStopped && drain.encodedFrames > 0) { "Encoder produced no frames" }
+            outFile.delete()
+            check(tmpFile.renameTo(outFile)) { "Could not move the clip into place" }
         } finally {
-            runCatching { if (drain.muxerStarted) muxer?.stop() }
-            runCatching { muxer?.release() }
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
-            runCatching { inputSurface?.release() }
-            // Hardware canvas frames are rendered asynchronously on the RenderThread; recycling the
-            // bitmaps here would free pixels it may still read and crash the whole process.
-            renderer.release()
+            if (tmpFile.exists()) tmpFile.delete()
         }
-
-        check(drain.encodedFrames > 0) { "Encoder produced no frames" }
-        outFile.delete()
-        check(tmpFile.renameTo(outFile)) { "Could not move the clip into place" }
         return Result(
             file = outFile,
             mime = mime,
-            width = w,
-            height = h,
+            width = encW,
+            height = encH,
             drawnFrames = drawn,
             encodedFrames = drain.encodedFrames,
             bakeMs = SystemClock.elapsedRealtime() - startedMs
@@ -180,7 +207,8 @@ internal class EffectClipBaker(
      */
     private fun awaitEncoderRoom(codec: MediaCodec, muxer: MediaMuxer, state: DrainState, drawn: Int) {
         if (drawn - (state.lastSlot + 1) < MAX_FRAMES_IN_FLIGHT) return
-        val deadline = SystemClock.elapsedRealtime() + ENCODER_STALL_TIMEOUT_MS
+        val timeoutMs = if (state.encodedFrames == 0) ENCODER_PRIMING_TIMEOUT_MS else ENCODER_STALL_TIMEOUT_MS
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (drawn - (state.lastSlot + 1) >= MAX_FRAMES_IN_FLIGHT) {
             if (SystemClock.elapsedRealtime() > deadline) {
                 throw EncoderStalledException(drawn - (state.lastSlot + 1))
@@ -198,18 +226,22 @@ internal class EffectClipBaker(
     ) {
         val info = MediaCodec.BufferInfo()
         var idlePolls = 0
+        var timeoutUs = if (endOfStream) 10_000L else pollTimeoutUs
         while (true) {
-            val index = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000L else pollTimeoutUs)
+            val index = codec.dequeueOutputBuffer(info, timeoutUs)
             when {
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     if (!endOfStream || ++idlePolls > 500) return
                 }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    state.trackIndex = muxer.addTrack(codec.outputFormat)
-                    muxer.start()
-                    state.muxerStarted = true
+                    if (!state.muxerStarted) {
+                        state.trackIndex = muxer.addTrack(codec.outputFormat)
+                        muxer.start()
+                        state.muxerStarted = true
+                    }
                 }
                 index >= 0 -> {
+                    if (!endOfStream) timeoutUs = 0L
                     val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                     val buffer = codec.getOutputBuffer(index)
                     if (!isConfig && info.size > 0 && state.muxerStarted && buffer != null) {
@@ -228,33 +260,84 @@ internal class EffectClipBaker(
         }
     }
 
-    private fun createEncoder(width: Int, height: Int): Pair<MediaCodec, String>? {
+    private data class EncoderConfig(
+        val codec: MediaCodec,
+        val mime: String,
+        val width: Int,
+        val height: Int
+    )
+
+    private fun createEncoder(width: Int, height: Int): EncoderConfig? {
         val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val infos = codecList.codecInfos
         for (mime in listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)) {
-            val format = MediaFormat.createVideoFormat(mime, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, bitRateFor(width, height))
-                setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-                // B-frames hold input frames back for reordering, which awaitEncoderRoom would
-                // mistake for a stall
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            for (info in infos) {
+                if (!info.isEncoder) continue
+                val isHardware = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    info.isHardwareAccelerated
+                } else {
+                    !isSoftwareCodecName(info.name)
                 }
+                if (!isHardware) continue
+                if (info.supportedTypes.none { it.equals(mime, ignoreCase = true) }) continue
+
+                val caps = runCatching { info.getCapabilitiesForType(mime) }.getOrNull() ?: continue
+                val videoCaps = caps.videoCapabilities ?: continue
+                if (MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface !in caps.colorFormats) continue
+
+                val wAlign = videoCaps.widthAlignment.coerceAtLeast(2)
+                val hAlign = videoCaps.heightAlignment.coerceAtLeast(2)
+                val minW = alignUp(videoCaps.supportedWidths.lower, wAlign)
+                val maxW = alignDown(videoCaps.supportedWidths.upper, wAlign)
+                if (minW > maxW) continue
+                val alignedW = alignDown(width, wAlign).coerceIn(minW, maxW)
+
+                val heightRange = runCatching { videoCaps.getSupportedHeightsFor(alignedW) }.getOrNull()
+                    ?: videoCaps.supportedHeights
+                val minH = alignUp(heightRange.lower, hAlign)
+                val maxH = alignDown(heightRange.upper, hAlign)
+                if (minH > maxH) continue
+                val alignedH = alignDown(height, hAlign).coerceIn(minH, maxH)
+
+                if (!videoCaps.isSizeSupported(alignedW, alignedH)) continue
+
+                val format = MediaFormat.createVideoFormat(mime, alignedW, alignedH).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, bitRateFor(alignedW, alignedH))
+                    setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                    setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                    // B-frames hold input frames back for reordering, which awaitEncoderRoom would
+                    // mistake for a stall
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    }
+                }
+                val codec = runCatching { MediaCodec.createByCodecName(info.name) }.getOrNull() ?: continue
+                val configured = runCatching {
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }.isSuccess
+                if (configured) return EncoderConfig(codec, mime, alignedW, alignedH)
+                runCatching { codec.release() }
             }
-            val name = codecList.findEncoderForFormat(format) ?: continue
-            val codec = runCatching { MediaCodec.createByCodecName(name) }.getOrNull() ?: continue
-            val configured = runCatching {
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }.isSuccess
-            if (configured) return codec to mime
-            runCatching { codec.release() }
         }
         return null
     }
+
+    private fun isSoftwareCodecName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.startsWith("omx.google.") ||
+            lower.startsWith("c2.android.") ||
+            (!lower.startsWith("omx.") && !lower.startsWith("c2."))
+    }
+
+    private fun alignDown(value: Int, alignment: Int): Int =
+        (value / alignment) * alignment
+
+    private fun alignUp(value: Int, alignment: Int): Int =
+        ((value + alignment - 1) / alignment) * alignment
 
     companion object {
         const val FPS = 60
@@ -268,11 +351,12 @@ internal class EffectClipBaker(
         /** A buffer timestamp later than the last post by more than this is from another clock. */
         private const val MAX_QUEUE_DELAY_NS = 500_000_000L
         /**
-         * Drawn frames the encoder may hold before the next one waits. Kept below the input
-         * surface's buffer count, so drawing never has to wait for a free buffer on the shared
-         * RenderThread.
+         * Drawn frames the encoder may hold before the next one waits, accommodating hardware
+         * encoders with 4-8 frame lookahead without falsely tripping [EncoderStalledException].
          */
-        private const val MAX_FRAMES_IN_FLIGHT = 3
+        private const val MAX_FRAMES_IN_FLIGHT = 8
+        /** Longer stall allowance before the first encoded frame arrives during encoder priming. */
+        private const val ENCODER_PRIMING_TIMEOUT_MS = 5_000L
         /** No encoded output for this long while frames are queued: give up on this bake. */
         private const val ENCODER_STALL_TIMEOUT_MS = 2_000L
         /** 128 bits of the SHA-256 digest: collision-free in practice, short as a file name. */
@@ -287,25 +371,33 @@ internal class EffectClipBaker(
          * [buildStamp] ([com.savsir.skylayer.AppEnvironment.buildStamp]) changes with every
          * installed APK, so renderer changes never reuse old clips even without a versionCode bump.
          */
-        fun clipKey(snapshot: SkyLayerSnapshot, width: Int, height: Int, buildStamp: String): String {
-            val cfg = snapshot.config
+        fun clipKey(
+            snapshot: SkyLayerSnapshot,
+            width: Int,
+            height: Int,
+            buildStamp: String,
+            density: Float = 1f,
+            nowMillis: Long = System.currentTimeMillis()
+        ): String {
+            val frozen = snapshot.copy(clockOverrideMillis = nowMillis)
+            val cfg = frozen.config
             val parts = listOf(
                 buildStamp,
-                snapshot.activeEffectType,
-                snapshot.activeIsDaylight,
+                frozen.activeEffectType,
+                frozen.activeIsDaylight,
                 // Golden hour, twilight and night tint the wallpaper; the tint itself too, so a
                 // retuned color never reuses old clips
-                snapshot.activeDaylightPhase,
-                CssWeatherOverlayRenderer.lightTintColor(snapshot.activeDaylightPhase),
+                frozen.activeDaylightPhase,
+                CssWeatherOverlayRenderer.lightTintColor(frozen.activeDaylightPhase),
                 // Null whenever the effect shows no moon, so only clear nights split on it
-                snapshot.activeMoonPhase,
+                frozen.activeMoonPhase,
                 // The sun's slot through the day, and meteor shower nights
-                snapshot.activeSunPosition,
-                snapshot.activeMeteorShower,
+                frozen.activeSunPosition,
+                frozen.activeMeteorShower,
                 // Coarse, sticky levels only (WeatherLevels): a few km/h or percent more between
                 // syncs keeps the clip; fields the effect does not draw are already neutral
-                snapshot.activeEffectLevels,
-                snapshot.settings.effectDuration,
+                frozen.activeEffectLevels,
+                frozen.settings.effectDuration,
                 cfg.wallpaperVersion,
                 cfg.wallpaperScale,
                 cfg.wallpaperOffsetX,
@@ -314,9 +406,10 @@ internal class EffectClipBaker(
                 cfg.depthEnabled,
                 cfg.hasSubjectMask,
                 // The sky background and its colors; null while the photo is drawn
-                snapshot.activeSkyPalette?.let { "${it.name}:${it.colors().contentToString()}" },
+                frozen.activeSkyPalette?.let { "${it.name}:${it.colors().contentToString()}" },
                 width,
-                height
+                height,
+                density
             )
             // A 32-bit hashCode could map two different configurations to the same clip file
             val digest = MessageDigest.getInstance("SHA-256")
