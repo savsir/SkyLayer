@@ -9,7 +9,6 @@
     <string name="studio_sky_background">Gökyüzü arka planı</string>
     <string name="studio_sky_cta">Canlı gökyüzü kullan</string>
     <string name="studio_effects">Efektler</string>
-    <string name="studio_effect_test_cta">Efekt Testi</string>
     <string name="studio_depth_toggle">Derinlik</string>
     <string name="studio_settings">Ayarlar</string>
     <string name="studio_how_to_use">Nasıl Kullanılır?</string>
@@ -18,7 +17,6 @@
     <string name="studio_reset_defaults">Efekt ayarlarını sıfırla</string>
     <string name="studio_reset_wallpaper_transform">Duvar kağıdı konumunu sıfırla</string>
     <string name="studio_refresh_weather">Canlı hava durumunu yenile</string>
-    <string name="studio_toggle_toolbar">Araç çubuğunu aç/kapat</string>
     <string name="studio_preview_badge">Önizleme</string>
     <string name="studio_live_badge">Canlı</string>
 
@@ -29,18 +27,15 @@
     <string name="studio_processing_depth">Özne derinliği analiz ediliyor…</string>
     <string name="studio_depth_ready">Derinlik katmanı aktif</string>
     <string name="studio_depth_no_subject">Ön plan öznesi algılanamadı; atmosferik 2D katman kullanılıyor.</string>
-    <string name="studio_depth_disabled">Derinlik katmanı duraklatıldı</string>
 
     <string name="studio_weather_unknown_location">Konum seçin</string>
     <string name="studio_weather_loading">Hava durumu güncelleniyor…</string>
     <string name="studio_weather_error">Hava durumu alınamadı</string>
     <string name="studio_weather_updated_just_now">Az önce güncellendi</string>
     <string name="studio_weather_updated_at">Güncelleme: %1$s</string>
-    <string name="studio_temperature_celsius">%1$d°C</string>
     <string name="studio_temperature_unknown">--°</string>
     <string name="studio_weather_stale_format">%1$s · güncel değil</string>
     <string name="studio_owm_key_rejected">OpenWeatherMap API anahtarını reddetti; Open-Meteo verisi gösteriliyor</string>
-    <string name="studio_temperature_fahrenheit">%1$d°F</string>
 
     <string name="studio_location_permission_needed">Yerel hava durumunuz için konum izni önerilir</string>
     <string name="studio_grant_permission">İzin Ver</string>
@@ -76,9 +71,6 @@
     <string name="sheet_effects_day_flow_reset">Sıfırla</string>
     <string name="sheet_effects_condition_label">Önizleme Koşulu</string>
     <string name="sheet_effects_intensity">Efekt Yoğunluğu</string>
-    <string name="sheet_effects_droplets">Cam Damlası Kırılması</string>
-    <string name="sheet_effects_parallax">Derinlik Paralaksı</string>
-    <string name="sheet_effects_atmosphere_dim">Atmosferik Ton &amp; Karartma</string>
     <string name="sheet_effects_depth_switch">Özne Derinlik Ayrımı</string>
     <string name="sheet_effects_depth_subtitle">Bulut, sis ve uzak yağmuru ön plan öznesinin arkasından geçir</string>
     <string name="sheet_effects_percent_value">%%%1$d</string>
@@ -101,13 +93,12 @@
     <string name="sheet_location_search_error">Arama başarısız. Bağlantınızı kontrol edin.</string>
     <string name="sheet_location_current_coords">Koordinatlar: %1$.2f, %2$.2f</string>
     <string name="sheet_location_use_gps">Mevcut GPS Konumunu Kullan</string>
-    <string name="sheet_location_city_format">%1$s, %2$s</string>
     <string name="sheet_location_background_title">Konumu arka planda güncelle</string>
     <string name="sheet_location_background_desc">\"Her zaman izin ver\" erişimi olmadan SkyLayer konumu yalnızca uygulama açıkken güncelleyebilir; duvar kağıdı son bilinen konumun hava durumunu göstermeye devam eder.</string>
     <string name="sheet_location_background_allow">Her zaman izin ver</string>
-    <string name="sheet_location_background_hint">Buton konum izni sayfasını açar. Orada \"%1$s\" seçeneğini işaretleyip geri dön.</string>
+    <string name="sheet_location_background_hint">Buton konum izni sayfasını açar. Orada \"%1$s\" seçeneğini işaretleyip geri dönün.</string>
     <string name="sheet_location_background_open">Konum iznini aç</string>
-    <string name="location_background_settings_hint">İzinler › Konum\'a gidip \"%1$s\" seçeneğini işaretle.</string>
+    <string name="location_background_settings_hint">İzinler › Konum\'a gidip \"%1$s\" seçeneğini işaretleyin.</string>
 
     <!-- Settings Sheet -->
     <string name="sheet_settings_title">Ayarlar</string>
@@ -117,7 +108,7 @@
     <string name="settings_section_wallpaper">Canlı duvar kağıdı</string>
     <string name="settings_section_about">Hakkında</string>
     <string name="settings_section_general_desc">Dil</string>
-    <string name="settings_section_weather_desc">Sağlayıcı ve arka plan güncellemeleri</string>
+    <string name="settings_section_weather_desc">Sağlayıcı, tahmin modeli ve arka plan güncellemeleri</string>
     <string name="settings_section_units_desc">Sıcaklık, rüzgâr, basınç, yağış</string>
     <string name="settings_section_wallpaper_desc">Efekt süresi, yeniden oynatma ve pil</string>
     <string name="settings_section_alerts_desc">Yağmur, don, sıcak, UV, hava kalitesi ve günlük özet</string>
@@ -160,26 +151,26 @@
     <string name="sheet_help_depth_desc">Fotoğrafınızda belirgin bir ön plan öznesi (kişi, evcil hayvan veya nesne) varsa otomatik olarak algılanır. Alt çubuktaki Derinlik penceresinden bu özelliği açıp kapatabilirsiniz; açıkken gökyüzü ışığı, bulutlar ve uzak yağmur öznenin arkasında kalırken yakın yağmur ve kar taneleri önünden geçer.</string>
     <string name="studio_lock_shizuku_apply">Kilit ekranına uygula (Shizuku)</string>
     <string name="studio_lock_shizuku_applying">SkyLayer kilit ekranına bağlanıyor…</string>
-    <string name="studio_lock_shizuku_done">SkyLayer artık kilit ekranı duvar kağıdın.</string>
-    <string name="studio_lock_shizuku_setup">Shizuku kurulu değil. İndirme sayfası açılıyor; kurup başlattıktan sonra tekrar dene. Honor\'da kilit ekranına canlı duvar kağıdı koymanın tek yolu bu.</string>
+    <string name="studio_lock_shizuku_done">SkyLayer artık kilit ekranı duvar kağıdınız.</string>
+    <string name="studio_lock_shizuku_setup">Shizuku kurulu değil. İndirme sayfası açılıyor; kurup başlattıktan sonra tekrar deneyin. Honor\'da kilit ekranına canlı duvar kağıdı koymanın tek yolu bu.</string>
     <string name="studio_lock_shizuku_denied">Kilit ekranını ayarlamak için Shizuku izni gerekiyor.</string>
-    <string name="studio_lock_shizuku_unavailable">Shizuku çalışmıyor. Başlatıp tekrar dene.</string>
-    <string name="studio_lock_shizuku_start">Shizuku çalışmıyor. Shizuku açılıyor; başlatıp tekrar dene.</string>
+    <string name="studio_lock_shizuku_unavailable">Shizuku çalışmıyor. Başlatıp tekrar deneyin.</string>
+    <string name="studio_lock_shizuku_start">Shizuku çalışmıyor. Shizuku açılıyor; başlatıp tekrar deneyin.</string>
     <string name="studio_lock_shizuku_error">Bu cihazda kilit ekranı duvar kağıdı ayarlanamadı.</string>
-    <string name="studio_lock_shizuku_outdated">Shizuku sürümün çok eski. Shizuku\'yu güncelleyip tekrar dene.</string>
+    <string name="studio_lock_shizuku_outdated">Shizuku sürümünüz çok eski. Shizuku\'yu güncelleyip tekrar deneyin.</string>
     <string name="studio_lock_shizuku_remove">Kilit ekranından kaldır</string>
     <string name="studio_lock_shizuku_removed">SkyLayer kilit ekranından kaldırıldı.</string>
 
     <!-- Ana ekran hava durumu widget'ı -->
     <string name="widget_weather_label">Hava durumu</string>
-    <string name="widget_weather_description">Anlık hava ve bugünkü yağış ihtimali. Daha fazlası için genişlet ya da uzat.</string>
+    <string name="widget_weather_description">Anlık hava ve bugünkü yağış ihtimali. Daha fazlası için genişletin ya da uzatın.</string>
     <string name="widget_precip_chance">%%%1$d</string>
     <string name="widget_high_low">↑%1$s ↓%2$s</string>
     <string name="widget_today">Bugün</string>
     <string name="widget_now">Şimdi</string>
     <string name="widget_no_data">SkyLayer\'ı aç</string>
     <string name="widget_config_title">Widget konumu</string>
-    <string name="widget_config_subtitle">Bu widget\'ın göstereceği konumu seç</string>
+    <string name="widget_config_subtitle">Bu widget\'ın göstereceği konumu seçin</string>
     <string name="widget_config_current_location">Mevcut konum</string>
     <string name="widget_config_current_desc">Cihaz konumunu ya da sabit şehri izler</string>
     <string name="widget_config_save">Kaydet</string>
@@ -197,10 +188,10 @@
     <string name="home_details_title">Şu anki koşullar</string>
     <string name="home_feels_like">Hissedilen %1$s</string>
     <string name="home_tomorrow">Yarın</string>
-    <string name="home_weather_outdated">Eski veri, yenilemek için aşağı çek</string>
-    <string name="home_forecast_unavailable">Tahmin henüz gelmedi. Yenilemek için aşağı çek.</string>
+    <string name="home_weather_outdated">Eski veri, yenilemek için aşağı çekin</string>
+    <string name="home_forecast_unavailable">Tahmin henüz gelmedi. Yenilemek için aşağı çekin.</string>
     <string name="home_no_weather_title">Henüz hava durumu yok</string>
-    <string name="home_no_weather_body">Hava durumunu ve tahmini görmek için bir konum seç ya da konum iznini ver.</string>
+    <string name="home_no_weather_body">Hava durumunu ve tahmini görmek için bir konum seçin ya da konum izni verin.</string>
     <string name="home_choose_location">Konum seç</string>
     <string name="home_wind">Rüzgâr</string>
     <string name="home_humidity">Nem</string>
@@ -219,7 +210,7 @@
     <string name="aqi_very_poor">Çok kötü</string>
     <string name="aqi_extremely_poor">Son derece kötü</string>
     <string name="home_wallpaper_title">Canlı duvar kağıdı</string>
-    <string name="home_wallpaper_subtitle">Dışarıdaki hava, ana ve kilit ekranında kendi fotoğrafının ya da değişen bir gökyüzünün üzerine canlı çizilir.</string>
+    <string name="home_wallpaper_subtitle">Dışarıdaki hava, ana ve kilit ekranında kendi fotoğrafınızın ya da değişen bir gökyüzünün üzerine canlı çizilir.</string>
     <string name="home_wallpaper_open">Stüdyoyu aç</string>
     <string name="home_data_source">Hava durumu verisi: %1$s</string>
     <string-array name="home_wind_directions">
@@ -283,14 +274,23 @@
     <string name="home_day_detail_uv_max">En yüksek UV</string>
     <string name="home_day_detail_wind_max">En yüksek rüzgâr</string>
     <string name="settings_unit_wind_title">Rüzgâr</string>
+    <string name="settings_unit_wind_kmh">km/sa</string>
+    <string name="settings_unit_wind_ms">m/sn</string>
+    <string name="settings_unit_wind_mph">mph</string>
+    <string name="settings_unit_wind_kt">kt</string>
     <string name="settings_unit_pressure_title">Basınç</string>
+    <string name="settings_unit_pressure_hpa">hPa</string>
+    <string name="settings_unit_pressure_inhg">inHg</string>
+    <string name="settings_unit_pressure_mmhg">mmHg</string>
     <string name="settings_unit_precip_title">Yağış</string>
+    <string name="settings_unit_precip_mm">mm</string>
+    <string name="settings_unit_precip_in">inç</string>
     <string name="home_offline_refresh_failed">İnternet bağlantısı yok</string>
     <string name="home_offline_banner">Çevrimdışı · %1$s alınan veriler gösteriliyor</string>
     <string name="home_stale_banner">Son güncelleme: %1$s</string>
     <string name="sheet_places_title">Konumlar</string>
-    <string name="places_current_row">Mevcut konum · duvar kâğıdını belirler</string>
-    <string name="places_full">En fazla 10 konum kaydedebilirsin</string>
+    <string name="places_current_row">Mevcut konum · duvar kağıdını belirler</string>
+    <string name="places_full">En fazla %1$d yer kaydedebilirsiniz</string>
     <string name="places_add_title">Konum ekle</string>
     <string name="places_remove">%1$s konumunu kaldır</string>
     <string name="places_added">Konum eklendi</string>
@@ -322,7 +322,7 @@
     <string name="settings_daily_summary_section">Günlük özet</string>
     <string name="settings_daily_summary_title">Sabah özeti</string>
     <string name="settings_daily_summary_time">Saat</string>
-    <string name="settings_daily_summary_desc">Seçtiğin saatte mevcut konum için bugünün en yüksek ve en düşük sıcaklığını ve yağış ihtimalini gösteren bir bildirim.</string>
+    <string name="settings_daily_summary_desc">Seçtiğiniz saatte mevcut konum için bugünün en yüksek ve en düşük sıcaklığını ve yağış ihtimalini gösteren bir bildirim.</string>
     <string name="settings_alerts_title">Uyarılar</string>
     <string name="settings_alerts_desc">Her arka plan senkronizasyonunda mevcut konum için kontrol edilir.</string>
     <string name="settings_alerts_quiet_section">Sessiz saatler</string>
@@ -338,25 +338,25 @@
     <string name="settings_alerts_threshold_aqi">Avrupa AQI: %1$d üstü</string>
     <string name="settings_alerts_threshold_wind">Rüzgâr hızı: %1$s ve üstü</string>
     <string name="settings_alerts_test_title">Test bildirimi gönder</string>
-    <string name="settings_alerts_test_desc">Hava uyarılarının nasıl göründüğünü dene</string>
+    <string name="settings_alerts_test_desc">Hava uyarılarının nasıl göründüğünü deneyin</string>
     <string name="settings_alerts_test_sent">Test bildirimi gönderildi</string>
     <string name="settings_alerts_blocked">SkyLayer bildirimleri kapalı</string>
     <string name="settings_alerts_open_settings">Ayarları aç</string>
     <string name="sheet_privacy_title">Gizlilik</string>
-    <string name="privacy_servers_title">Cihazından ne çıkar?</string>
-    <string name="privacy_servers_body">• Open-Meteo (api.open-meteo.com, air-quality-api.open-meteo.com): hava durumu ve hava kalitesi için mevcut ve kayıtlı konumlarının koordinatları.\n• Open-Meteo Geocoding (geocoding-api.open-meteo.com): şehir ararken yazdığın metin.\n• OpenWeatherMap (api.openweathermap.org): yalnızca sağlayıcı olarak seçersen. Koordinatları ve kendi API anahtarını alır.\n\nHesap, reklam, analitik ya da crash raporlama yok.</string>
+    <string name="privacy_servers_title">Cihazınızdan ne çıkar?</string>
+    <string name="privacy_servers_body">• Open-Meteo (api.open-meteo.com, air-quality-api.open-meteo.com): hava durumu ve hava kalitesi için mevcut ve kayıtlı konumlarınızın koordinatları.\n• Open-Meteo Geocoding (geocoding-api.open-meteo.com): şehir ararken yazdığınız metin.\n• OpenWeatherMap (api.openweathermap.org): yalnızca sağlayıcı olarak seçerseniz. Koordinatları ve kendi API anahtarınızı alır.\n\nHesap, reklam, analitik ya da crash raporlama yok.</string>
     <string name="privacy_location_title">Konum</string>
-    <string name="privacy_location_body">Kaba konum Google Play hizmetlerinin Fused Location sağlayıcısından gelir. Şehir adı sistemin Geocoder\'ından gelir; cihazına göre çevrimiçi bir hizmet kullanabilir. Arka plan konumu, uygulama kapalıyken duvar kâğıdı, widget ve uyarıların güncellenmesi içindir.</string>
-    <string name="privacy_device_title">Cihazında kalanlar</string>
-    <string name="privacy_device_body">Duvar kâğıdın, özne maskesi (ML Kit cihazda çalışır; modeli Google Play hizmetleri indirir), ayarların, kayıtlı konumların ve hava önbelleği. Bulut yedekleme kapalı olduğu için bunlar buluta yedeklenmez.</string>
+    <string name="privacy_location_body">Kaba konum Google Play hizmetlerinin Fused Location sağlayıcısından gelir. Şehir adı sistemin Geocoder\'ından gelir; cihazınıza göre çevrimiçi bir hizmet kullanabilir. Arka plan konumu, uygulama kapalıyken duvar kağıdı, widget ve uyarıların güncellenmesi içindir.</string>
+    <string name="privacy_device_title">Cihazınızda kalanlar</string>
+    <string name="privacy_device_body">Duvar kağıdınız, özne maskesi (ML Kit cihazda çalışır; modeli Google Play hizmetleri indirir), ayarlarınız, kayıtlı konumlarınız ve hava önbelleği. Bulut yedekleme kapalı olduğu için bunlar buluta yedeklenmez.</string>
     <string name="privacy_permissions_title">İzinler ve nedenleri</string>
     <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: veri alma ve çevrimdışı göstergesi\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: konum\n• POST_NOTIFICATIONS: hava uyarıları\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: Shizuku kilit ekranı özelliği\n\nShizuku isteğe bağlıdır.</string>
     <string name="unit_snow_cm">%1$s cm</string>
     <string name="forecast_model_title">Tahmin modeli</string>
     <string name="forecast_model_best_match">Otomatik (en iyi eşleşme)</string>
-    <string name="forecast_model_desc">Aynı konum için tüm modeller yan yana. Dışarıya bak, karşılaştır ve gerçeğe uyanı seç; ana ekran, duvar kağıdı ve widget\'lar onu kullanır. Modeller en çok yağmur ve kar konusunda ayrışır.</string>
+    <string name="forecast_model_desc">Aynı konum için tüm modeller yan yana. Dışarıya bakın, karşılaştırın ve gerçeğe uyanı seçin; ana ekran, duvar kağıdı ve widget\'lar onu kullanır. Modeller en çok yağmur ve kar konusunda ayrışır.</string>
     <string name="forecast_model_refresh">Yeniden karşılaştır</string>
-    <string name="forecast_model_load_failed">Modeller karşılaştırılamadı. Bağlantıyı ve konumu kontrol edip yeniden dene.</string>
+    <string name="forecast_model_load_failed">Modeller karşılaştırılamadı. Bağlantıyı ve konumu kontrol edip yeniden deneyin.</string>
     <string name="forecast_model_unavailable">Bu model bu konum için yanıt vermedi.</string>
     <string name="forecast_model_now">Şimdi: %1$s · %2$s</string>
     <string name="forecast_model_next_hours">Sonraki %1$d sa: %2$s</string>

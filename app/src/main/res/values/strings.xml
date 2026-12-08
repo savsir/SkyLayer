@@ -9,7 +9,6 @@
     <string name="studio_sky_background">Sky background</string>
     <string name="studio_sky_cta">Use a live sky</string>
     <string name="studio_effects">Effects</string>
-    <string name="studio_effect_test_cta">Effect Test</string>
     <string name="studio_depth_toggle">Depth</string>
     <string name="studio_settings">Settings</string>
     <string name="studio_how_to_use">How to Use</string>
@@ -18,7 +17,6 @@
     <string name="studio_reset_defaults">Reset effect tuning</string>
     <string name="studio_reset_wallpaper_transform">Reset wallpaper framing</string>
     <string name="studio_refresh_weather">Refresh live weather</string>
-    <string name="studio_toggle_toolbar">Toggle toolbar</string>
     <string name="studio_preview_badge">Preview</string>
     <string name="studio_live_badge">Live</string>
 
@@ -29,18 +27,15 @@
     <string name="studio_processing_depth">Analyzing subject depth…</string>
     <string name="studio_depth_ready">Depth layer active</string>
     <string name="studio_depth_no_subject">No foreground subject detected; using atmospheric 2D overlay.</string>
-    <string name="studio_depth_disabled">Depth layer paused</string>
 
     <string name="studio_weather_unknown_location">Select location</string>
     <string name="studio_weather_loading">Updating weather…</string>
     <string name="studio_weather_error">Could not fetch weather</string>
     <string name="studio_weather_updated_just_now">Updated just now</string>
     <string name="studio_weather_updated_at">Updated %1$s</string>
-    <string name="studio_temperature_celsius">%1$d°C</string>
     <string name="studio_temperature_unknown">--°</string>
     <string name="studio_weather_stale_format">%1$s · outdated</string>
     <string name="studio_owm_key_rejected">OpenWeatherMap rejected the API key; showing Open-Meteo data instead</string>
-    <string name="studio_temperature_fahrenheit">%1$d°F</string>
 
     <string name="studio_location_permission_needed">Location access helps match your local weather</string>
     <string name="studio_grant_permission">Allow</string>
@@ -76,9 +71,6 @@
     <string name="sheet_effects_day_flow_reset">Reset</string>
     <string name="sheet_effects_condition_label">Preview Condition</string>
     <string name="sheet_effects_intensity">Effect Intensity</string>
-    <string name="sheet_effects_droplets">Glass Droplets Refraction</string>
-    <string name="sheet_effects_parallax">Depth Parallax</string>
-    <string name="sheet_effects_atmosphere_dim">Atmospheric Tint &amp; Dim</string>
     <string name="sheet_effects_depth_switch">Subject Depth Separation</string>
     <string name="sheet_effects_depth_subtitle">Render clouds, mist, and distant rain behind your foreground subject</string>
     <string name="sheet_effects_percent_value">%1$d%%</string>
@@ -101,7 +93,6 @@
     <string name="sheet_location_search_error">Search failed. Check your connection.</string>
     <string name="sheet_location_current_coords">Coordinates: %1$.2f, %2$.2f</string>
     <string name="sheet_location_use_gps">Use Current GPS Location</string>
-    <string name="sheet_location_city_format">%1$s, %2$s</string>
     <string name="sheet_location_background_title">Update location in the background</string>
     <string name="sheet_location_background_desc">Without \"Allow all the time\" access, SkyLayer can only update your location while the app is open, and the wallpaper keeps showing the weather for the last known place.</string>
     <string name="sheet_location_background_allow">Allow all the time</string>
@@ -118,7 +109,7 @@
     <string name="settings_section_wallpaper">Live wallpaper</string>
     <string name="settings_section_about">About</string>
     <string name="settings_section_general_desc">Language</string>
-    <string name="settings_section_weather_desc">Provider and background updates</string>
+    <string name="settings_section_weather_desc">Provider, forecast model and background updates</string>
     <string name="settings_section_units_desc">Temperature, wind, pressure, precipitation</string>
     <string name="settings_section_wallpaper_desc">Effect duration, replay and battery</string>
     <string name="settings_section_alerts_desc">Rain, frost, heat, UV, air quality and daily summary</string>
@@ -284,14 +275,23 @@
     <string name="home_day_detail_uv_max">Peak UV</string>
     <string name="home_day_detail_wind_max">Max wind</string>
     <string name="settings_unit_wind_title">Wind</string>
+    <string name="settings_unit_wind_kmh">km/h</string>
+    <string name="settings_unit_wind_ms">m/s</string>
+    <string name="settings_unit_wind_mph">mph</string>
+    <string name="settings_unit_wind_kt">kt</string>
     <string name="settings_unit_pressure_title">Pressure</string>
+    <string name="settings_unit_pressure_hpa">hPa</string>
+    <string name="settings_unit_pressure_inhg">inHg</string>
+    <string name="settings_unit_pressure_mmhg">mmHg</string>
     <string name="settings_unit_precip_title">Precipitation</string>
+    <string name="settings_unit_precip_mm">mm</string>
+    <string name="settings_unit_precip_in">in</string>
     <string name="home_offline_refresh_failed">No internet connection</string>
     <string name="home_offline_banner">Offline · showing data from %1$s</string>
     <string name="home_stale_banner">Last updated %1$s</string>
     <string name="sheet_places_title">Places</string>
     <string name="places_current_row">Current location · drives the wallpaper</string>
-    <string name="places_full">You can keep up to 10 places</string>
+    <string name="places_full">You can save up to %1$d places</string>
     <string name="places_add_title">Add a place</string>
     <string name="places_remove">Remove %1$s</string>
     <string name="places_added">Place added</string>
@@ -327,7 +327,7 @@
     <string name="settings_alerts_title">Alerts</string>
     <string name="settings_alerts_desc">Checked on each background sync for the current location.</string>
     <string name="settings_alerts_quiet_section">Quiet hours</string>
-    <string name="settings_alerts_quiet_enabled">Silence alerts at night</string>
+    <string name="settings_alerts_quiet_enabled">Silence alerts during quiet hours</string>
     <string name="settings_alerts_quiet_start">Start</string>
     <string name="settings_alerts_quiet_end">End</string>
     <string name="settings_alerts_thresholds_section">Alert thresholds</string>

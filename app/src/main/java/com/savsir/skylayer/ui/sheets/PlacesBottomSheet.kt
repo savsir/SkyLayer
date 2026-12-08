@@ -188,7 +188,7 @@ fun PlacesBottomSheet(
             )
             if (isFull) {
                 Text(
-                    text = stringResource(R.string.places_full),
+                    text = stringResource(R.string.places_full, SavedPlaces.MAX_PLACES),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
