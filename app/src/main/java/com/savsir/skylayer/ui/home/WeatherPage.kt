@@ -188,8 +188,8 @@ internal fun WeatherPage(
                         humidity = humidity,
                         dewPointCelsius = dewPoint,
                         uvIndex = currentHour?.uvIndex,
-                        precipitationToday = today?.precipitationProbabilityMax,
-                        precipitationSumToday = today?.precipitationSumMm,
+                        precipitationChance = currentHour?.precipitationProbability,
+                        precipitationMm = currentHour?.precipitationMm,
                         pressureHpa = pressure,
                         cloudCover = weather.cloudCoverPercent,
                         visibilityMeters = visibility
