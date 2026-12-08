@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import androidx.palette.graphics.Palette
@@ -11,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -35,19 +38,24 @@ class WallpaperStorage(private val context: Context) {
         withContext(Dispatchers.IO) {
             val decoded = decodeDownsampledBitmap(uri, maxDimensionPx)
             val destFile = newFile(prefix = "wallpaper_", suffix = ".jpg")
-            writeAtomically(destFile) { out ->
-                decoded.compress(Bitmap.CompressFormat.JPEG, 93, out)
-            }
-            val palette = Palette.from(decoded).generate()
-            val seedColor = palette.vibrantSwatch?.rgb
-                ?: palette.lightVibrantSwatch?.rgb
-                ?: palette.dominantSwatch?.rgb
+            try {
+                writeAtomically(destFile) { out ->
+                    decoded.compress(Bitmap.CompressFormat.JPEG, 93, out)
+                }
+                val palette = Palette.from(decoded).generate()
+                val seedColor = palette.vibrantSwatch?.rgb
+                    ?: palette.lightVibrantSwatch?.rgb
+                    ?: palette.dominantSwatch?.rgb
 
-            StoredWallpaperResult(
-                wallpaperPath = destFile.absolutePath,
-                bitmap = decoded,
-                seedColorInt = seedColor
-            )
+                StoredWallpaperResult(
+                    wallpaperPath = destFile.absolutePath,
+                    bitmap = decoded,
+                    seedColorInt = seedColor
+                )
+            } catch (t: Throwable) {
+                decoded.recycle()
+                throw t
+            }
         }
 
     suspend fun saveSubjectMask(maskBitmap: Bitmap): String = withContext(Dispatchers.IO) {
@@ -69,7 +77,7 @@ class WallpaperStorage(private val context: Context) {
     }
 
     private fun newFile(prefix: String, suffix: String): File =
-        File(wallpaperDir, "$prefix${System.currentTimeMillis()}_${System.nanoTime() % 1_000_000}$suffix")
+        File(wallpaperDir, "$prefix${System.currentTimeMillis()}_${UUID.randomUUID()}$suffix")
 
     private fun writeAtomically(dest: File, write: (FileOutputStream) -> Boolean) {
         val tmp = File(dest.parentFile, dest.name + TMP_SUFFIX)
@@ -110,13 +118,22 @@ class WallpaperStorage(private val context: Context) {
             }
         }
 
+        val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
+            runCatching {
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
         }
         val largest = max(boundsOptions.outWidth, boundsOptions.outHeight).coerceAtLeast(1)
         var sampleSize = 1
-        while (largest / sampleSize > maxDimensionPx * 2) {
+        while (largest / (sampleSize * 2) >= maxDimensionPx) {
             sampleSize *= 2
         }
         val decodeOptions = BitmapFactory.Options().apply {
@@ -127,17 +144,41 @@ class WallpaperStorage(private val context: Context) {
             BitmapFactory.decodeStream(stream, null, decodeOptions)
         } ?: error("Failed to decode wallpaper image")
 
-        val rawLargest = max(raw.width, raw.height)
-        if (rawLargest <= maxDimensionPx) return raw
-        val scale = maxDimensionPx.toFloat() / rawLargest.toFloat()
+        val oriented = applyExifOrientation(raw, orientation)
+        val orientedLargest = max(oriented.width, oriented.height)
+        if (orientedLargest <= maxDimensionPx) return oriented
+        val scale = maxDimensionPx.toFloat() / orientedLargest.toFloat()
         val scaled = Bitmap.createScaledBitmap(
-            raw,
-            (raw.width * scale).roundToInt().coerceAtLeast(1),
-            (raw.height * scale).roundToInt().coerceAtLeast(1),
+            oriented,
+            (oriented.width * scale).roundToInt().coerceAtLeast(1),
+            (oriented.height * scale).roundToInt().coerceAtLeast(1),
             true
         )
-        if (scaled !== raw) raw.recycle()
+        if (scaled !== oriented) oriented.recycle()
         return scaled
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (transformed !== bitmap) bitmap.recycle()
+        return transformed
     }
 
     private companion object {
