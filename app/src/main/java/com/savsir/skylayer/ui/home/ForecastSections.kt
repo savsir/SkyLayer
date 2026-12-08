@@ -161,7 +161,7 @@ internal fun HourlyStrip(
                         effect = if (isNow && liveEffect != null) liveEffect else hour.effectType,
                         metric = selectedMetric,
                         temperature = UnitFormat.temperature(thisTemp, settings.temperatureUnit),
-                        precipitationChance = hour.precipitationProbability?.takeIf { it > 0 },
+                        precipitationChance = hour.precipitationProbability,
                         precipitationAmount = hour.precipitationMm?.let {
                             UnitFormat.precipitation(context, it, settings.precipitationUnit)
                         },

@@ -136,8 +136,13 @@ class OpenMeteoProvider(
 
         val current = response.current
         val nowMillis = System.currentTimeMillis()
-        val daily = parseDaily(response.daily)
-        val hourly = parseHourly(response.hourly)
+        val (hourly, daily) = withBestMatchFallback(
+            hourly = parseHourly(response.hourly),
+            daily = parseDaily(response.daily),
+            latitude = latitude,
+            longitude = longitude,
+            model = model
+        )
         val today = daily.firstOrNull()
         val sunriseMillis = today?.sunriseMillis
             ?: response.daily?.sunrise?.firstOrNull()?.takeIf { it > 0L }?.times(1000L)
@@ -206,12 +211,90 @@ class OpenMeteoProvider(
             parameter("timeformat", "unixtime")
         }.body()
 
+        val (hourly, daily) = withBestMatchFallback(
+            hourly = parseHourly(response.hourly),
+            daily = parseDaily(response.daily),
+            latitude = latitude,
+            longitude = longitude,
+            model = model
+        )
         return WeatherForecast(
             updatedAtMillis = System.currentTimeMillis(),
             utcOffsetSeconds = response.utcOffsetSeconds,
-            hourly = parseHourly(response.hourly),
-            daily = parseDaily(response.daily)
+            hourly = hourly,
+            daily = daily
         )
+    }
+
+    /**
+     * Pinned models leave gaps that best match fills in:
+     * - values left out entirely: all but GFS give no UV index, ARPEGE, JMA and GRAPES no chance of
+     *   precipitation, several no visibility or wind gusts;
+     * - a short range: ARPEGE stops after about five days, so the last days of the week are empty.
+     *
+     * Hours and days the model gives keep the model's values, with only the empty fields taken from
+     * best match; hours and days the model does not give at all are taken whole from best match.
+     * A failed fallback request leaves the forecast as it was.
+     */
+    private suspend fun withBestMatchFallback(
+        hourly: List<HourlyForecast>,
+        daily: List<DailyForecast>,
+        latitude: Double,
+        longitude: Double,
+        model: ForecastModel
+    ): Pair<List<HourlyForecast>, List<DailyForecast>> {
+        if (model == ForecastModel.BEST_MATCH) return hourly to daily
+
+        val needsFill = hourly.size < FORECAST_DAYS * 24 ||
+            daily.size < FORECAST_DAYS ||
+            hourly.all { it.uvIndex == null } ||
+            hourly.all { it.precipitationProbability == null } ||
+            hourly.all { it.visibilityMeters == null } ||
+            hourly.all { it.windGustsKmh == null } ||
+            daily.all { it.uvIndexMax == null } ||
+            daily.all { it.precipitationProbabilityMax == null }
+        if (!needsFill) return hourly to daily
+
+        val fallback = runCatching {
+            httpClient.get("https://api.open-meteo.com/v1/forecast") {
+                parameter("latitude", latitude)
+                parameter("longitude", longitude)
+                parameter("hourly", HOURLY_PARAMS)
+                parameter("daily", DAILY_PARAMS)
+                parameter("forecast_days", FORECAST_DAYS)
+                parameter("timezone", "auto")
+                parameter("timeformat", "unixtime")
+            }.body<ForecastResponse>()
+        }.getOrNull() ?: return hourly to daily
+
+        val fbHours = parseHourly(fallback.hourly).associateBy { it.timeMillis }
+        val fbDays = parseDaily(fallback.daily).associateBy { it.startMillis }
+
+        val filledHourly = hourly.map { hour ->
+            val fb = fbHours[hour.timeMillis] ?: return@map hour
+            hour.copy(
+                uvIndex = hour.uvIndex ?: fb.uvIndex,
+                precipitationProbability = hour.precipitationProbability ?: fb.precipitationProbability,
+                visibilityMeters = hour.visibilityMeters ?: fb.visibilityMeters,
+                windGustsKmh = hour.windGustsKmh ?: fb.windGustsKmh
+            )
+        }
+        val hourTimes = hourly.mapTo(HashSet()) { it.timeMillis }
+        val mergedHourly = (filledHourly + fbHours.values.filter { it.timeMillis !in hourTimes })
+            .sortedBy { it.timeMillis }
+
+        val filledDaily = daily.map { day ->
+            val fb = fbDays[day.startMillis] ?: return@map day
+            day.copy(
+                uvIndexMax = day.uvIndexMax ?: fb.uvIndexMax,
+                precipitationProbabilityMax = day.precipitationProbabilityMax ?: fb.precipitationProbabilityMax
+            )
+        }
+        val dayStarts = daily.mapTo(HashSet()) { it.startMillis }
+        val mergedDaily = (filledDaily + fbDays.values.filter { it.startMillis !in dayStarts })
+            .sortedBy { it.startMillis }
+
+        return mergedHourly to mergedDaily
     }
 
     /**

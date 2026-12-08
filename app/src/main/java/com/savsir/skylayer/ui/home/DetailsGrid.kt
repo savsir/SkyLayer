@@ -108,15 +108,17 @@ internal fun buildDetailTiles(
                 )
             )
         }
-        if (precipitationToday != null) {
+        // Some models give the amount but no chance of rain: the amount alone still gets a tile
+        if (precipitationToday != null || precipitationSumToday != null) {
+            val sumText = precipitationSumToday?.let {
+                UnitFormat.precipitation(context, it, settings.precipitationUnit)
+            }
             add(
                 DetailTile(
                     icon = Icons.Rounded.Umbrella,
                     label = stringResource(R.string.home_precip_today),
-                    value = stringResource(R.string.widget_precip_chance, precipitationToday),
-                    supporting = precipitationSumToday?.let {
-                        UnitFormat.precipitation(context, it, settings.precipitationUnit)
-                    }
+                    value = precipitationToday?.let { stringResource(R.string.widget_precip_chance, it) } ?: sumText!!,
+                    supporting = if (precipitationToday != null) sumText else null
                 )
             )
         }
