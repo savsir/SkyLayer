@@ -120,7 +120,10 @@ object CloudBitmapBaker {
                 val fringeFactor = smoothstep(0.08f, 0.42f, density) * (1f - smoothstep(0.45f, 0.88f, density))
                 val silverRim = (fringeFactor * topLit * localRelief * palette.rimBoost).coerceIn(0f, 0.52f)
 
-                val (baseR, baseG, baseB) = sampleThreeStopColor(palette, shade)
+                val baseRgb = sampleThreeStopColor(palette, shade)
+                val baseR = (baseRgb ushr 16) and 0xFF
+                val baseG = (baseRgb ushr 8) and 0xFF
+                val baseB = baseRgb and 0xFF
                 val r = lerpInt(baseR, 255, silverRim)
                 val g = lerpInt(baseG, 255, silverRim)
                 val b = lerpInt(baseB, 255, silverRim * 0.96f)
@@ -373,22 +376,22 @@ object CloudBitmapBaker {
         }
     }
 
-    private fun sampleThreeStopColor(p: CloudPalette, t: Float): Triple<Int, Int, Int> {
-        return if (t < 0.5f) {
+    private fun sampleThreeStopColor(p: CloudPalette, t: Float): Int {
+        val r: Int
+        val g: Int
+        val b: Int
+        if (t < 0.5f) {
             val k = t * 2f
-            Triple(
-                lerpInt(p.shadowR, p.midR, k),
-                lerpInt(p.shadowG, p.midG, k),
-                lerpInt(p.shadowB, p.midB, k)
-            )
+            r = lerpInt(p.shadowR, p.midR, k)
+            g = lerpInt(p.shadowG, p.midG, k)
+            b = lerpInt(p.shadowB, p.midB, k)
         } else {
             val k = (t - 0.5f) * 2f
-            Triple(
-                lerpInt(p.midR, p.litR, k),
-                lerpInt(p.midG, p.litG, k),
-                lerpInt(p.midB, p.litB, k)
-            )
+            r = lerpInt(p.midR, p.litR, k)
+            g = lerpInt(p.midG, p.litG, k)
+            b = lerpInt(p.midB, p.litB, k)
         }
+        return (r shl 16) or (g shl 8) or b
     }
 
     private fun evaluateLobes(u: Float, v: Float, lobes: List<LobeSpec>): Float {

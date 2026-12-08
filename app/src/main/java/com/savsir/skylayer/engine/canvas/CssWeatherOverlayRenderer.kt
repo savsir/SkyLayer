@@ -115,11 +115,9 @@ class CssWeatherOverlayRenderer(
     private var cachedProfileLevels: EffectLevels? = null
     private val cloudBitmapRefs = arrayOfNulls<Bitmap>(CloudTone.entries.size * 2)
     private val fogBitmapRefs = arrayOfNulls<Bitmap>(4)
-    private var renderedCycleGeneration: Int = 0
     private val startTimeNs: Long = clockNs()
     private var lastFrameNs: Long = startTimeNs
     private var animationTimeSeconds: Float = 0f
-    private var smoothedEffectAlpha: Float = if (autoFadeEnabled) 0f else 1f
 
     private var viewportWidth: Int = 0
     private var viewportHeight: Int = 0
@@ -127,6 +125,10 @@ class CssWeatherOverlayRenderer(
 
     // Cached source-resolution wallpaper & tightly-cropped subject cutout
     private var cachedWallpaperVersion: Long = -1L
+    private var failedWallpaperVersion: Long = Long.MIN_VALUE
+    private var failedWallpaperRetries: Int = 0
+    private var failedWallpaperRetryAtNs: Long = 0L
+    private var cutoutEvaluatedForCurrentWallpaper: Boolean = false
     private var rawWallpaperBitmap: Bitmap? = null
     private var rawSubjectCutoutBitmap: Bitmap? = null
     private var rawCutoutOffsetX: Int = 0
@@ -182,17 +184,22 @@ class CssWeatherOverlayRenderer(
     private val drawMatrixInverse = Matrix()
     /**
      * What the beads show when the effect has clouds: the lit viewport wallpaper, the night tint
-     * and the clouds, at [LENS_SCENE_SCALE] (a drop shrinks it anyway). Two buffers, so the one
-     * redrawn is never the one the last frame read; [lensScene] is the current one (null = the
-     * lens reads the plain viewport wallpaper).
+     * and the clouds, at [LENS_SCENE_SCALE] (a drop shrinks it anyway). Three buffers, so the one
+     * redrawn is never one of the last two frames HWUI may still read; [lensScene] is the current
+     * one (null = the lens reads the plain viewport wallpaper).
      */
-    private val lensSceneBitmaps = arrayOfNulls<Bitmap>(2)
-    private val lensSceneShaders = arrayOfNulls<BitmapShader>(2)
+    private val lensSceneBitmaps = arrayOfNulls<Bitmap>(3)
+    private val lensSceneShaders = arrayOfNulls<BitmapShader>(3)
     private var lensSceneIndex: Int = 0
     private var lensScene: Bitmap? = null
     private var lensSceneViewport: Bitmap? = null
     private var lensSceneTime: Float = Float.NaN
     private var lensSceneFlash: Float = 0f
+    private var lensSceneWeatherLightStep: Int = -1
+    private var lensSceneLightPhase: DaylightPhase? = null
+    private var lensSceneIsDaylight: Boolean = false
+    private var lensSceneCloudAlpha: Float = Float.NaN
+    private var lensSceneEffectType: WeatherEffectType? = null
     private val lensSceneCanvas = Canvas()
     /** Light phase of the frame, so the lens gets the same light as the scene around it. */
     private var frameLightPhase: DaylightPhase = DaylightPhase.DAY
@@ -258,7 +265,6 @@ class CssWeatherOverlayRenderer(
     private var frameSnowPile: Int = 0
     private var snowPileBitmap: Bitmap? = null
     private var snowPileLevel: Int = 0
-    private var snowPileAspect: Float = 0f
     private val snowPilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     /** Frost and dust levels of the frame being drawn (from its EffectLevels). */
     private var frameFrostLevel: Int = 0
@@ -325,6 +331,8 @@ class CssWeatherOverlayRenderer(
     private val tempBoundsRectF = RectF()
 
     // Cached shaders invalidated only on viewport resize
+    private var backdropShaderW: Int = 0
+    private var backdropShaderH: Int = 0
     private var shaderCacheW: Int = 0
     private var shaderCacheH: Int = 0
     private var dayBackdropShader: Shader? = null
@@ -451,14 +459,49 @@ class CssWeatherOverlayRenderer(
         wantedMoonPhase = (if (usePreviewOverride) snapshot.studioPreviewMoonPhase else snapshot.activeMoonPhase)
             ?: FULL_MOON
 
-        ensureParticleBitmaps()
+        val thermal = thermalLevel
+        val thermalPaused = thermal >= RenderPolicy.THERMAL_PAUSED
+
+        val nowNs = clockNs()
+        val dtSeconds = ((nowNs - lastFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.1f)
+        lastFrameNs = nowNs
+
+        val cycleElapsedSeconds = ((nowNs - cycleTracker.cycleStartNs) / 1_000_000_000.0).toFloat().coerceAtLeast(0f)
+        val effectAlpha = if (thermalPaused) {
+            0f
+        } else if (autoFadeEnabled) {
+            if (cycleTracker.isStopped) {
+                0f
+            } else {
+                computeEffectAlpha(
+                    elapsedSeconds = cycleElapsedSeconds,
+                    durationSeconds = snapshot.settings.effectDuration.seconds.toFloat()
+                )
+            }
+        } else {
+            1f
+        }
+
+        val isEffectActive = !thermalPaused && effectAlpha > 0.001f
+        val isPendingFadeIn = !thermalPaused &&
+            autoFadeEnabled &&
+            !cycleTracker.isStopped &&
+            cycleElapsedSeconds < FADE_START_DELAY_SECONDS
+        val needsEffectAssets = isEffectActive || isPendingFadeIn
+
+        if (needsEffectAssets) {
+            ensureParticleBitmaps()
+        }
         ensureWallpaperAssets(
             wallpaperPath = cfg.wallpaperPath.takeIf { skyPalette == null },
             maskPath = cfg.maskPath.takeIf { skyPalette == null },
             hasSubjectMask = cfg.hasSubjectMask && skyPalette == null,
+            loadMask = needsEffectAssets && cfg.depthEnabled,
             version = if (skyPalette == null) cfg.wallpaperVersion else SKY_ASSETS_VERSION
         )
-        ensureCachedShaders(safeW, safeH)
+        if (needsEffectAssets) {
+            ensureCachedShaders(safeW, safeH)
+        }
 
         val activeScale = if (overrideTransformActive) overrideScale else cfg.wallpaperScale
         val activeOffX = if (overrideTransformActive) overrideOffsetX else cfg.wallpaperOffsetX
@@ -480,7 +523,7 @@ class CssWeatherOverlayRenderer(
                 cutoutDrawMatrix.preTranslate(rawCutoutOffsetX.toFloat(), rawCutoutOffsetY.toFloat())
             }
         }
-        val useDepthCutout = cfg.depthEnabled && hasSubjectCutout && rawSubjectCutoutBitmap != null
+        val useDepthCutout = needsEffectAssets && cfg.depthEnabled && hasSubjectCutout && rawSubjectCutoutBitmap != null
         if (skyPalette != null) {
             ensureSkyViewport(safeW, safeH, skyPalette)
         } else if (!overrideTransformActive) {
@@ -495,38 +538,6 @@ class CssWeatherOverlayRenderer(
             )
         }
 
-        val nowNs = clockNs()
-        val dtSeconds = ((nowNs - lastFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.1f)
-        lastFrameNs = nowNs
-
-        val currentGeneration = cycleTracker.generation
-        if (currentGeneration != renderedCycleGeneration) {
-            renderedCycleGeneration = currentGeneration
-            smoothedEffectAlpha = 0f
-        }
-
-        val cycleElapsedSeconds = ((nowNs - cycleTracker.cycleStartNs) / 1_000_000_000.0).toFloat().coerceAtLeast(0f)
-        val effectAlpha = if (autoFadeEnabled) {
-            if (cycleTracker.isStopped) {
-                smoothedEffectAlpha = 0f
-                0f
-            } else {
-                val targetAlpha = computeEffectAlpha(
-                    elapsedSeconds = cycleElapsedSeconds,
-                    durationSeconds = snapshot.settings.effectDuration.seconds.toFloat()
-                )
-                smoothedEffectAlpha = targetAlpha
-                targetAlpha
-            }
-        } else {
-            1f
-        }
-
-        val isEffectActive = effectAlpha > 0.001f
-        val isPendingFadeIn = autoFadeEnabled &&
-            !cycleTracker.isStopped &&
-            cycleElapsedSeconds < FADE_START_DELAY_SECONDS
-
         if (isEffectActive) {
             animationTimeSeconds = (animationTimeSeconds + dtSeconds) % 3600f
         }
@@ -537,12 +548,12 @@ class CssWeatherOverlayRenderer(
         frameWeatherLightStep = if (isEffectActive) (effectAlpha * WEATHER_LIGHT_STEPS).roundToInt() else 0
         frameTime = t
         val moon = wantedMoonPhase
-        frameSilverLining = if (effectType == WeatherEffectType.PARTLY_CLOUDY && !isDaylight) {
+        frameSilverLining = if (isEffectActive && effectType == WeatherEffectType.PARTLY_CLOUDY && !isDaylight) {
             moon.illumination
         } else {
             0f
         }
-        frameSnowPile = if (effectType == WeatherEffectType.SNOW) effectLevels.precipitation + 1 else 0
+        frameSnowPile = if (isEffectActive && effectType == WeatherEffectType.SNOW) effectLevels.precipitation + 1 else 0
         frameShimmer = if (isEffectActive && isDaylight && effectLevels.heat > 0) {
             effectAlpha * (0.6f + 0.4f * cfg.intensity)
         } else {
@@ -552,7 +563,12 @@ class CssWeatherOverlayRenderer(
         // 1. Base Wallpaper (weather light, dust, then the light of the time of day)
         drawBaseWallpaper(canvas, safeW, safeH, isDaylight, lightPhase)
 
-        effectFading = autoFadeEnabled && isEffectActive && effectAlpha < 0.999f
+        effectFading = !thermalPaused && autoFadeEnabled && isEffectActive && effectAlpha < 0.999f
+
+        // Severe device heat: leave only the plain wallpaper and let the render thread sleep.
+        if (thermalPaused) {
+            return false
+        }
 
         if (!isEffectActive) {
             if (isPendingFadeIn) {
@@ -570,13 +586,6 @@ class CssWeatherOverlayRenderer(
             }
             drawFrost(canvas, safeW, safeH, isDaylight)
             return isPendingFadeIn
-        }
-
-        // Severe device heat: leave only the plain wallpaper and let the render thread sleep.
-        val thermal = thermalLevel
-        if (thermal >= RenderPolicy.THERMAL_PAUSED) {
-            drawFrost(canvas, safeW, safeH, isDaylight)
-            return false
         }
 
         val profile = resolveProfile(
@@ -780,6 +789,7 @@ class CssWeatherOverlayRenderer(
                 width = safeW,
                 height = safeH,
                 t = t,
+                effectType = effectType,
                 profile = profile,
                 cloudAlpha = cloudAlpha,
                 isDaylight = isDaylight,
@@ -828,13 +838,20 @@ class CssWeatherOverlayRenderer(
             val vpCutout = viewportCutoutBitmap
             if (vpCutout != null && !vpCutout.isRecycled) {
                 val blit = cutoutPaint(lightPhase, filtered = false)
-                canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
-                // The dusted copy at the fade's strength, like the dust over the wallpaper
-                val dusted = dustedCutout(vpCutout)
-                if (dusted != null && frameOverlayStrength > 0f) {
-                    blit.alpha = (frameOverlayStrength * 255f).roundToInt().coerceIn(0, 255)
-                    canvas.drawBitmap(dusted, viewportCutoutLeft, viewportCutoutTop, blit)
-                    blit.alpha = 255
+                val dusted = if (frameDustLevel > 0 && frameOverlayStrength > 0f) dustedCutout(vpCutout) else null
+                if (dusted != null) {
+                    if (frameOverlayStrength >= 0.995f) {
+                        blit.alpha = 255
+                        canvas.drawBitmap(dusted, viewportCutoutLeft, viewportCutoutTop, blit)
+                    } else {
+                        blit.alpha = 255
+                        canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
+                        blit.alpha = (frameOverlayStrength * 255f).roundToInt().coerceIn(0, 255)
+                        canvas.drawBitmap(dusted, viewportCutoutLeft, viewportCutoutTop, blit)
+                        blit.alpha = 255
+                    }
+                } else {
+                    canvas.drawBitmap(vpCutout, viewportCutoutLeft, viewportCutoutTop, blit)
                 }
                 if (flashStrength > 0.08f) {
                     prepareFlashCutoutPaint(flashStrength)
@@ -1061,13 +1078,11 @@ class CssWeatherOverlayRenderer(
         if (level == 0) return
         val alpha = (if (isDaylight) 255f else SNOW_PILE_NIGHT_ALPHA) * frameOverlayStrength
         if (alpha < 1f) return
-        val aspect = height / width.coerceAtLeast(1).toFloat()
         var bmp = snowPileBitmap
-        if (bmp == null || bmp.isRecycled || snowPileLevel != level || abs(snowPileAspect - aspect) > 0.01f) {
+        if (bmp == null || bmp.isRecycled || snowPileLevel != level) {
             bmp = bakeSnowPileBitmap(level)
             snowPileBitmap = bmp
             snowPileLevel = level
-            snowPileAspect = aspect
         }
         // The texture covers a strip at the bottom, as tall as the highest drift can get
         val stripPx = (width * SNOW_PILE_REACH[level] * SNOW_PILE_STRIP).roundToInt().coerceAtLeast(1)
@@ -1110,6 +1125,8 @@ class CssWeatherOverlayRenderer(
     private fun drawFrost(canvas: Canvas, width: Int, height: Int, isDaylight: Boolean) {
         val level = frameFrostLevel.coerceIn(0, FROST_REACH.size - 1)
         if (level == 0) return
+        val frostAlpha = (if (isDaylight) 255 else FROST_NIGHT_ALPHA) * frameOverlayStrength
+        if (frostAlpha < 1f) return
         val aspect = height / width.coerceAtLeast(1).toFloat()
         var bmp = frostBitmap
         if (bmp == null || bmp.isRecycled || frostBitmapLevel != level || abs(frostBitmapAspect - aspect) > 0.01f) {
@@ -1120,8 +1137,6 @@ class CssWeatherOverlayRenderer(
             frostBitmapAspect = aspect
         }
         frostRect.set(0, 0, width, height)
-        val frostAlpha = (if (isDaylight) 255 else FROST_NIGHT_ALPHA) * frameOverlayStrength
-        if (frostAlpha < 1f) return
         frostPaint.alpha = frostAlpha.roundToInt().coerceIn(0, 255)
         canvas.drawBitmap(bmp, null, frostRect, frostPaint)
     }
@@ -1252,6 +1267,7 @@ class CssWeatherOverlayRenderer(
             if (tinted) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)
             return
         }
+        ensureBackdropShaders(width, height)
         shapePaint.shader = if (isDaylight) dayBackdropShader else nightBackdropShader
         shapePaint.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shapePaint)
@@ -1884,6 +1900,7 @@ class CssWeatherOverlayRenderer(
         width: Int,
         height: Int,
         t: Float,
+        effectType: WeatherEffectType,
         profile: EffectRenderProfile,
         cloudAlpha: Float,
         isDaylight: Boolean,
@@ -1897,15 +1914,24 @@ class CssWeatherOverlayRenderer(
         val viewport = viewportWallpaperBitmap?.takeUnless { it.isRecycled } ?: return null
         val current = lensScene?.takeUnless { it.isRecycled }
         val age = t - lensSceneTime
-        if (current != null && lensSceneViewport === viewport && age >= 0f &&
-            age < LENS_SCENE_INTERVAL_SEC && flash < 0.02f && lensSceneFlash < 0.02f
+        if (current != null &&
+            lensSceneViewport === viewport &&
+            age >= 0f &&
+            age < LENS_SCENE_INTERVAL_SEC &&
+            flash < 0.02f &&
+            lensSceneFlash < 0.02f &&
+            lensSceneWeatherLightStep == frameWeatherLightStep &&
+            lensSceneLightPhase == frameLightPhase &&
+            lensSceneIsDaylight == isDaylight &&
+            lensSceneCloudAlpha == cloudAlpha &&
+            lensSceneEffectType == effectType
         ) {
             return current
         }
 
         val w = ceil(width * LENS_SCENE_SCALE).toInt().coerceAtLeast(1)
         val h = ceil(height * LENS_SCENE_SCALE).toInt().coerceAtLeast(1)
-        val index = 1 - lensSceneIndex
+        val index = (lensSceneIndex + 1) % lensSceneBitmaps.size
         var bmp = lensSceneBitmaps[index]
         if (bmp == null || bmp.isRecycled || bmp.width != w || bmp.height != h) {
             // A replaced buffer is only dropped: an earlier frame may still read it
@@ -1948,6 +1974,11 @@ class CssWeatherOverlayRenderer(
         lensSceneViewport = viewport
         lensSceneTime = t
         lensSceneFlash = flash
+        lensSceneWeatherLightStep = frameWeatherLightStep
+        lensSceneLightPhase = frameLightPhase
+        lensSceneIsDaylight = isDaylight
+        lensSceneCloudAlpha = cloudAlpha
+        lensSceneEffectType = effectType
         return bmp
     }
 
@@ -2219,25 +2250,54 @@ class CssWeatherOverlayRenderer(
         wallpaperPath: String?,
         maskPath: String?,
         hasSubjectMask: Boolean,
+        loadMask: Boolean,
         version: Long
     ) {
-        if (version == cachedWallpaperVersion) {
-            return
+        if (version != cachedWallpaperVersion) {
+            val nowNs = clockNs()
+            if (version == failedWallpaperVersion &&
+                (failedWallpaperRetries >= MAX_WALLPAPER_LOAD_RETRIES || nowNs < failedWallpaperRetryAtNs)
+            ) {
+                return
+            }
+            if (version != failedWallpaperVersion) {
+                failedWallpaperVersion = Long.MIN_VALUE
+                failedWallpaperRetries = 0
+                failedWallpaperRetryAtNs = 0L
+            }
+            cachedWallpaperVersion = if (version == -1L) -2L else -1L
+            cutoutEvaluatedForCurrentWallpaper = false
+            invalidateViewportCache()
+
+            // Previous frames may still be rendering on a hardware canvas: drop, never recycle
+            rawWallpaperBitmap = null
+            rawSubjectCutoutBitmap = null
+            rawCutoutOffsetX = 0
+            rawCutoutOffsetY = 0
+            hasSubjectCutout = false
+
+            if (wallpaperPath.isNullOrBlank()) {
+                cachedWallpaperVersion = version
+                return
+            }
+            val rawWallpaper = storage.loadBitmap(wallpaperPath)
+            if (rawWallpaper == null) {
+                failedWallpaperVersion = version
+                failedWallpaperRetries++
+                failedWallpaperRetryAtNs = nowNs + WALLPAPER_LOAD_RETRY_DELAY_NS
+                return
+            }
+            failedWallpaperVersion = Long.MIN_VALUE
+            failedWallpaperRetries = 0
+            failedWallpaperRetryAtNs = 0L
+            rawWallpaperBitmap = rawWallpaper
+            cachedWallpaperVersion = version
         }
-        cachedWallpaperVersion = version
-        invalidateViewportCache()
 
-        // Previous frames may still be rendering on a hardware canvas: drop, never recycle
-        rawWallpaperBitmap = null
-        rawSubjectCutoutBitmap = null
-        rawCutoutOffsetX = 0
-        rawCutoutOffsetY = 0
-        hasSubjectCutout = false
-
-        val rawWallpaper = storage.loadBitmap(wallpaperPath) ?: return
-        rawWallpaperBitmap = rawWallpaper
-
-        if (hasSubjectMask) {
+        val rawWallpaper = rawWallpaperBitmap ?: return
+        if (rawWallpaper.isRecycled) return
+        if (loadMask && hasSubjectMask && !cutoutEvaluatedForCurrentWallpaper) {
+            cutoutEvaluatedForCurrentWallpaper = true
             val rawMask = storage.loadBitmap(maskPath)
             if (rawMask != null) {
                 val maskBounds = findMaskBounds(rawMask)
@@ -2570,14 +2630,14 @@ class CssWeatherOverlayRenderer(
         }
     }
 
-    private fun ensureCachedShaders(width: Int, height: Int) {
-        if (shaderCacheW == width && shaderCacheH == height) return
-        shaderCacheW = width
-        shaderCacheH = height
-
-        val minDim = minOf(width, height).toFloat()
-        val maxDim = hypot(width.toFloat(), height.toFloat())
-
+    private fun ensureBackdropShaders(width: Int, height: Int) {
+        if (backdropShaderW == width && backdropShaderH == height &&
+            dayBackdropShader != null && nightBackdropShader != null
+        ) {
+            return
+        }
+        backdropShaderW = width
+        backdropShaderH = height
         dayBackdropShader = LinearGradient(
             0f, 0f, 0f, height.toFloat(),
             Color.rgb(36, 74, 132),
@@ -2590,6 +2650,17 @@ class CssWeatherOverlayRenderer(
             Color.rgb(24, 34, 62),
             Shader.TileMode.CLAMP
         )
+    }
+
+    private fun ensureCachedShaders(width: Int, height: Int) {
+        if (shaderCacheW == width && shaderCacheH == height) return
+        shaderCacheW = width
+        shaderCacheH = height
+
+        val minDim = minOf(width, height).toFloat()
+        val maxDim = hypot(width.toFloat(), height.toFloat())
+
+        ensureBackdropShaders(width, height)
 
         val sunX = width * SUN_BASE_X
         val sunY = height * SUN_BASE_Y
@@ -3198,6 +3269,12 @@ class CssWeatherOverlayRenderer(
         rawCutoutOffsetY = 0
         hasSubjectCutout = false
         cachedWallpaperVersion = -1L
+        failedWallpaperVersion = Long.MIN_VALUE
+        failedWallpaperRetries = 0
+        failedWallpaperRetryAtNs = 0L
+        cutoutEvaluatedForCurrentWallpaper = false
+        cutoutBlitPaints.clear()
+        cutoutBitmapPaints.clear()
 
         rainNeedleDayBitmap.drop()
         rainNeedleDayBitmap = null
@@ -3241,6 +3318,10 @@ class CssWeatherOverlayRenderer(
         lensScene = null
         lensSceneViewport = null
         lensSceneTime = Float.NaN
+        lensSceneWeatherLightStep = -1
+        lensSceneLightPhase = null
+        lensSceneCloudAlpha = Float.NaN
+        lensSceneEffectType = null
         snowPileBitmap.drop()
         snowPileBitmap = null
         heatStripBitmap.drop()
@@ -3256,6 +3337,10 @@ class CssWeatherOverlayRenderer(
             flareGhostBitmaps[style].drop()
             flareGhostBitmaps[style] = null
         }
+        backdropShaderW = 0
+        backdropShaderH = 0
+        dayBackdropShader = null
+        nightBackdropShader = null
         shaderCacheW = 0
         shaderCacheH = 0
     }
@@ -3267,6 +3352,8 @@ class CssWeatherOverlayRenderer(
         private const val NIGHT_AMBIENCE_END = 0.85f
         private const val MAX_PREPARED_TEXTURES = 48
         private const val LIGHTNING_CYCLE_SECONDS = 5.4f
+        private const val MAX_WALLPAPER_LOAD_RETRIES = 3
+        private const val WALLPAPER_LOAD_RETRY_DELAY_NS = 2_000_000_000L
 
         internal const val MAX_SNOW_FLAKES = 150
         private const val FLARE_GHOST_STYLES = 4

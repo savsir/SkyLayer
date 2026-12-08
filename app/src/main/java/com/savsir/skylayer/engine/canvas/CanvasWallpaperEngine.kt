@@ -224,7 +224,6 @@ class CanvasWallpaperEngine(
                             surfaceUpdated = false
                             renderRequested = false
                             rendererIdle = false
-                            isDrawing = true
                         }
                     }
 
@@ -238,6 +237,21 @@ class CanvasWallpaperEngine(
                     }
                     paceToVsync = false
 
+                    var canDraw = false
+                    lock.withLock {
+                        if (shouldExit) {
+                            exitRequested = true
+                        } else if (activeHolder === targetHolder && hasValidSize) {
+                            width = surfaceWidth
+                            height = surfaceHeight
+                            lowPower = lowPowerMode
+                            isDrawing = true
+                            canDraw = true
+                        }
+                    }
+                    if (exitRequested) break
+                    if (!canDraw) continue
+
                     var keepAnimating = false
                     var framePosted = false
                     try {
@@ -249,8 +263,12 @@ class CanvasWallpaperEngine(
                             } finally {
                                 runCatching { targetHolder.unlockCanvasAndPost(canvas) }
                             }
-                        } else if (forceSingleFrame) {
-                            lock.withLock { needsInitialFrame = true }
+                        } else if (forceSingleFrame && targetHolder.surface?.isValid == true) {
+                            lock.withLock {
+                                if (activeHolder === targetHolder) {
+                                    needsInitialFrame = true
+                                }
+                            }
                         }
                     } finally {
                         lock.withLock {
@@ -262,38 +280,56 @@ class CanvasWallpaperEngine(
                     val frameIntervalMs = renderer.recommendedFrameIntervalMs(lowPower)
                     // Wake slightly before the frame is due, then start it on the following VSync.
                     val sleepNs = frameStartNs + frameIntervalMs * 1_000_000L - VSYNC_SLACK_NS - System.nanoTime()
-                    var goingIdle = false
                     lock.withLock {
                         if (framePosted) {
                             frameSequence++
                             condition.signalAll()
                         }
-                        if (!isVisible) {
+                        val surface = targetHolder.surface
+                        val surfaceValid = activeHolder === targetHolder && surface?.isValid == true
+                        var goingIdle = false
+                        if (!framePosted) {
+                            if (!needsInitialFrame || shouldExit || activeHolder == null || surface?.isValid != true) {
+                                if (activeHolder === targetHolder) {
+                                    rendererIdle = true
+                                }
+                                goingIdle = true
+                            }
+                        } else if (!isVisible) {
                             // Drawn initial frame while hidden; sleep cleanly until visible
-                            rendererIdle = true
+                            if (activeHolder === targetHolder) {
+                                rendererIdle = true
+                            }
                             goingIdle = true
                         } else if (!keepAnimating && !surfaceUpdated && !renderRequested && !needsInitialFrame) {
-                            rendererIdle = true
+                            if (activeHolder === targetHolder) {
+                                rendererIdle = true
+                            }
                             goingIdle = true
-                        } else if (!shouldExit) {
+                        }
+
+                        // Tell the compositor which rate we animate at (0 = no preference while idle)
+                        val wantedFrameRate = if (goingIdle || !keepAnimating) {
+                            0f
+                        } else {
+                            RenderPolicy.frameRateHint(frameIntervalMs)
+                        }
+                        if (!shouldExit && surfaceValid && (surface !== hintedSurface || wantedFrameRate != hintedFrameRate)) {
+                            hintedSurface = surface
+                            hintedFrameRate = wantedFrameRate
+                            applyFrameRateHint(surface, wantedFrameRate)
+                        }
+
+                        if (!framePosted) {
+                            if (!goingIdle && needsInitialFrame && !shouldExit && activeHolder != null && surface?.isValid == true) {
+                                condition.await(32L, TimeUnit.MILLISECONDS)
+                            }
+                        } else if (!goingIdle && !shouldExit) {
                             if (sleepNs > 0L) {
                                 condition.await(sleepNs, TimeUnit.NANOSECONDS)
                             }
                             paceToVsync = keepAnimating
                         }
-                    }
-
-                    // Tell the compositor which rate we animate at (0 = no preference while idle)
-                    val wantedFrameRate = if (goingIdle || !keepAnimating) {
-                        0f
-                    } else {
-                        RenderPolicy.frameRateHint(frameIntervalMs)
-                    }
-                    val surface = targetHolder.surface
-                    if (surface !== hintedSurface || wantedFrameRate != hintedFrameRate) {
-                        hintedSurface = surface
-                        hintedFrameRate = wantedFrameRate
-                        applyFrameRateHint(surface, wantedFrameRate)
                     }
                 }
             } catch (_: InterruptedException) {
@@ -311,9 +347,8 @@ class CanvasWallpaperEngine(
         }
 
         private fun lockCanvasCompat(holder: SurfaceHolder): Canvas? {
-            if (!holder.surface.isValid) return null
+            if (holder.surface?.isValid != true) return null
             return runCatching { holder.lockHardwareCanvas() }.getOrNull()
-                ?: runCatching { holder.lockCanvas() }.getOrNull()
         }
     }
 }

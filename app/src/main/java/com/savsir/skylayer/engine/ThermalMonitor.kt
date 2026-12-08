@@ -43,12 +43,17 @@ class ThermalMonitor(context: Context) {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun register() {
         val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        val l = PowerManager.OnThermalStatusChangedListener { status ->
-            _level.value = levelForStatus(status)
+        val thisListener = object : PowerManager.OnThermalStatusChangedListener {
+            override fun onThermalStatusChanged(status: Int) {
+                synchronized(this@ThermalMonitor) {
+                    if (listener !== this) return
+                    _level.value = levelForStatus(status)
+                }
+            }
         }
-        listener = l
+        listener = thisListener
         runCatching {
-            pm.addThermalStatusListener(ContextCompat.getMainExecutor(appContext), l)
+            pm.addThermalStatusListener(ContextCompat.getMainExecutor(appContext), thisListener)
             _level.value = levelForStatus(pm.currentThermalStatus)
         }
     }

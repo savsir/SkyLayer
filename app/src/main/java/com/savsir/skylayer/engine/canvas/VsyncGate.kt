@@ -21,6 +21,7 @@ internal class VsyncGate {
     private val lock = ReentrantLock()
     private val vsyncArrived = lock.newCondition()
     private var requested = false
+    private var released = false
     private var vsyncCount = 0L
     private var lastVsyncNs = 0L
 
@@ -34,8 +35,16 @@ internal class VsyncGate {
     }
 
     private val postCallback = Runnable {
+        if (lock.withLock { released }) return@Runnable
         runCatching { Choreographer.getInstance().postFrameCallback(frameCallback) }
-            .onFailure { lock.withLock { requested = false } }
+            .onFailure {
+                lock.withLock {
+                    requested = false
+                    lastVsyncNs = System.nanoTime()
+                    vsyncCount++
+                    vsyncArrived.signalAll()
+                }
+            }
     }
 
     /**
@@ -45,22 +54,41 @@ internal class VsyncGate {
     @Throws(InterruptedException::class)
     fun awaitNextVsync(timeoutNs: Long): Long {
         lock.withLock {
+            if (released) return System.nanoTime()
             val target = vsyncCount + 1
             if (!requested) {
-                requested = handler.post(postCallback)
+                val posted = runCatching { handler.post(postCallback) }.getOrDefault(false)
+                if (!posted) {
+                    vsyncArrived.signalAll()
+                    return System.nanoTime()
+                }
+                requested = true
             }
             val deadlineNs = System.nanoTime() + timeoutNs
-            while (vsyncCount < target) {
+            while (!released && vsyncCount < target) {
                 val remainingNs = deadlineNs - System.nanoTime()
                 if (remainingNs <= 0L) return System.nanoTime()
                 vsyncArrived.await(remainingNs, TimeUnit.NANOSECONDS)
             }
+            if (released) return System.nanoTime()
             val nowNs = System.nanoTime()
             return lastVsyncNs.coerceIn(nowNs - MAX_VSYNC_AGE_NS, nowNs)
         }
     }
 
     fun release() {
+        lock.withLock {
+            if (released) return
+            released = true
+            requested = false
+            vsyncArrived.signalAll()
+        }
+        handler.removeCallbacks(postCallback)
+        runCatching {
+            handler.post {
+                runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
+            }
+        }
         thread.quitSafely()
     }
 

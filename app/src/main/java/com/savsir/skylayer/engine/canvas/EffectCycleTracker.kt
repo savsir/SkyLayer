@@ -1,8 +1,6 @@
 package com.savsir.skylayer.engine.canvas
 
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Tracks the start time / generation of the current weather effect cycle.
@@ -15,26 +13,36 @@ internal class EffectCycleTracker(
     private val clockNs: () -> Long = System::nanoTime,
     private val debounceNs: Long = RESTART_DEBOUNCE_NS
 ) {
-    private val startNs = AtomicLong(clockNs())
-    private val stopped = AtomicBoolean(false)
-    private val generationCounter = AtomicInteger(0)
+    private data class State(
+        val startNs: Long,
+        val stopped: Boolean,
+        val generation: Long
+    )
 
-    val isStopped: Boolean get() = stopped.get()
-    val generation: Int get() = generationCounter.get()
-    val cycleStartNs: Long get() = startNs.get()
+    private val state = AtomicReference(State(startNs = clockNs(), stopped = false, generation = 0L))
+
+    val isStopped: Boolean get() = state.get().stopped
+    val generation: Int get() = state.get().generation.toInt()
+    val cycleStartNs: Long get() = state.get().startNs
 
     /** @return true if a new cycle was started, false if the request was merged into the running one. */
     fun restart(): Boolean {
         val now = clockNs()
-        if (!stopped.get() && now - startNs.get() < debounceNs) return false
-        stopped.set(false)
-        generationCounter.incrementAndGet()
-        startNs.set(now)
-        return true
+        while (true) {
+            val current = state.get()
+            if (!current.stopped && now - current.startNs < debounceNs) return false
+            val next = State(startNs = now, stopped = false, generation = current.generation + 1L)
+            if (state.compareAndSet(current, next)) return true
+        }
     }
 
     fun stop() {
-        stopped.set(true)
+        while (true) {
+            val current = state.get()
+            if (current.stopped) return
+            val next = current.copy(stopped = true)
+            if (state.compareAndSet(current, next)) return
+        }
     }
 
     companion object {
