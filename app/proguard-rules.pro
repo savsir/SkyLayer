@@ -11,6 +11,10 @@
 -keepclassmembers class com.savsir.skylayer.data.weather.** {
     *** Companion;
 }
+-keep,includedescriptorclasses class com.savsir.skylayer.domain.model.**$$serializer { *; }
+-keepclassmembers class com.savsir.skylayer.domain.model.** {
+    *** Companion;
+}
 
 # Keep no-arg constructors on Firebase/ML Kit ComponentRegistrars (needed under R8 full mode)
 -keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar {
