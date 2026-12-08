@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,20 +73,27 @@ class WeatherWidgetConfigActivity : AppCompatActivity() {
 
         setContent {
             SkyLayerTheme {
-                val savedPlaces by preferences.savedPlacesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+                val savedPlacesState by preferences.savedPlacesFlow.collectAsStateWithLifecycle(initialValue = null)
                 val placeWeather by preferences.placeWeatherFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
                 val snapshot by preferences.snapshotFlow.collectAsStateWithLifecycle(initialValue = SkyLayerSnapshot())
                 val widgetPlaces by preferences.widgetPlacesFlow.collectAsStateWithLifecycle(initialValue = null)
 
-                var selectedPlaceId by remember { mutableStateOf<String?>(null) }
-                var initialized by remember { mutableStateOf(false) }
+                val isLoaded = widgetPlaces != null && savedPlacesState != null
+                val savedPlaces = savedPlacesState.orEmpty()
+
+                var selectedPlaceId by rememberSaveable { mutableStateOf<String?>(null) }
+                var initialized by rememberSaveable { mutableStateOf(false) }
                 var isSaving by remember { mutableStateOf(false) }
 
-                LaunchedEffect(widgetPlaces) {
+                LaunchedEffect(widgetPlaces, savedPlacesState) {
                     val currentBindings = widgetPlaces ?: return@LaunchedEffect
+                    val currentPlaces = savedPlacesState ?: return@LaunchedEffect
                     if (!initialized) {
-                        selectedPlaceId = currentBindings[appWidgetId]
+                        val boundId = currentBindings[appWidgetId]
+                        selectedPlaceId = boundId?.takeIf { id -> currentPlaces.any { it.id == id } }
                         initialized = true
+                    } else if (selectedPlaceId != null && currentPlaces.none { it.id == selectedPlaceId }) {
+                        selectedPlaceId = null
                     }
                 }
 
@@ -103,7 +111,7 @@ class WeatherWidgetConfigActivity : AppCompatActivity() {
                     bottomBar = {
                         Button(
                             onClick = {
-                                if (isSaving) return@Button
+                                if (!isLoaded || isSaving) return@Button
                                 isSaving = true
                                 lifecycleScope.launch {
                                     preferences.setWidgetPlace(appWidgetId, selectedPlaceId)
@@ -125,7 +133,7 @@ class WeatherWidgetConfigActivity : AppCompatActivity() {
                                     finish()
                                 }
                             },
-                            enabled = !isSaving,
+                            enabled = isLoaded && !isSaving,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
@@ -154,18 +162,20 @@ class WeatherWidgetConfigActivity : AppCompatActivity() {
                                 subtitle = stringResource(R.string.widget_config_current_desc),
                                 temperature = currentTemp,
                                 selected = selectedPlaceId == null,
+                                enabled = isLoaded,
                                 onClick = { selectedPlaceId = null }
                             )
                         }
                         items(savedPlaces, key = { it.id }) { place ->
-                            val cachedTemp = placeWeather[place.id]?.let {
-                                UnitFormat.temperature(it.weather.temperatureCelsius, temperatureUnit)
-                            }
+                            val cachedTemp = placeWeather[place.id]
+                                ?.takeIf { it.weather.updatedAtMillis > 0L }
+                                ?.let { UnitFormat.temperature(it.weather.temperatureCelsius, temperatureUnit) }
                             WidgetPlaceOptionRow(
                                 title = place.name,
                                 subtitle = null,
                                 temperature = cachedTemp,
                                 selected = selectedPlaceId == place.id,
+                                enabled = isLoaded,
                                 onClick = { selectedPlaceId = place.id }
                             )
                         }
@@ -182,6 +192,7 @@ private fun WidgetPlaceOptionRow(
     subtitle: String?,
     temperature: String?,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     Row(
@@ -189,13 +200,14 @@ private fun WidgetPlaceOptionRow(
             .fillMaxWidth()
             .selectable(
                 selected = selected,
+                enabled = enabled,
                 role = Role.RadioButton,
                 onClick = onClick
             )
             .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = null)
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
         Column(
             modifier = Modifier
                 .weight(1f)

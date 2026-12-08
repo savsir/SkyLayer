@@ -459,25 +459,26 @@ private fun CardLayout(data: WeatherWidgetData, size: DpSize, root: GlanceModifi
     }
     // Room left for the chips under the 46dp header, the 10dp gap and the 14dp padding
     val chipHeight = size.height - 84.dp
+    // Chips always show the weather icon; without room for it the card shows only the header
+    val content = when {
+        chipHeight >= 80.dp -> ChipContent.FULL
+        chipHeight >= 58.dp -> ChipContent.NO_CHANCE
+        else -> null
+    }
+    // The widest cards give about 130dp to the next days, the hours share the rest
+    val canShowDays = size.width >= DAYS_WIDTH && data.days.size >= 2
+    val hoursWidth = size.width - 22.dp - if (canShowDays) DAYS_PANEL_WIDTH else 0.dp
+    // Each chip wants about 52dp of width
+    val chipCount = (hoursWidth / 52.dp).toInt().coerceIn(3, WeatherWidgetData.MAX_HOURS)
+    val hours = data.hours.take(chipCount)
+    val showDays = canShowDays && content != null && hours.isNotEmpty()
     Column(
         modifier = root
             .background(ImageProvider(R.drawable.widget_shape_card), colorFilter = ColorFilter.tint(colors.container))
             .padding(CARD_PADDING)
     ) {
-        CardHeader(data, showHighLow = !(size.width >= DAYS_WIDTH && data.days.size >= 2), showWind = wide)
+        CardHeader(data, showHighLow = !showDays, showWind = wide)
 
-        // Chips always show the weather icon; without room for it the card shows only the header
-        val content = when {
-            chipHeight >= 80.dp -> ChipContent.FULL
-            chipHeight >= 58.dp -> ChipContent.NO_CHANCE
-            else -> null
-        }
-        // The widest cards give about 130dp to the next days, the hours share the rest
-        val showDays = size.width >= DAYS_WIDTH && data.days.size >= 2
-        val hoursWidth = size.width - 22.dp - if (showDays) DAYS_PANEL_WIDTH else 0.dp
-        // Each chip wants about 52dp of width
-        val chipCount = (hoursWidth / 52.dp).toInt().coerceIn(3, WeatherWidgetData.MAX_HOURS)
-        val hours = data.hours.take(chipCount)
         if (content != null && hours.isNotEmpty()) {
             Spacer(GlanceModifier.height(10.dp))
             Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
@@ -518,7 +519,9 @@ private fun CardHeader(data: WeatherWidgetData, showHighLow: Boolean, showWind: 
                         text = LocalContext.current.getString(R.string.widget_outdated),
                         style = textStyle(color, 11.sp),
                         maxLines = 1,
-                        modifier = GlanceModifier.clickable(actionRunCallback<WeatherWidgetRefreshAction>())
+                        modifier = GlanceModifier
+                            .clickable(actionRunCallback<WeatherWidgetRefreshAction>())
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
             }

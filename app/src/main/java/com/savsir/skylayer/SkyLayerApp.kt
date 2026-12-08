@@ -52,6 +52,7 @@ class SkyLayerContainer(context: Application) {
     private val jsonConfig = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        coerceInputValues = true
     }
 
     private val httpClient = HttpClient(Android) {
@@ -120,13 +121,27 @@ class SkyLayerApp : Application() {
     private fun keepWidgetsCurrent() {
         val preferences = container.preferences
         appScope.launch {
-            combine(
-                preferences.snapshotFlow.map { Triple(it.weather, it.settings.temperatureUnit, it.settings.windSpeedUnit) },
+            val baseFlow = combine(
+                preferences.snapshotFlow.map {
+                    listOf(
+                        it.weather,
+                        it.settings.temperatureUnit,
+                        it.settings.windSpeedUnit,
+                        it.settings.language,
+                        it.settings.syncInterval
+                    )
+                },
                 preferences.forecastFlow,
-                preferences.placeWeatherFlow,
-                preferences.widgetPlacesFlow
-            ) { current, forecast, placeWeather, widgetPlaces ->
-                listOf(current, forecast, placeWeather, widgetPlaces)
+                preferences.placeWeatherFlow
+            ) { current, forecast, placeWeather ->
+                listOf(current, forecast, placeWeather)
+            }
+            combine(
+                baseFlow,
+                preferences.widgetPlacesFlow,
+                preferences.savedPlacesFlow
+            ) { base, widgetPlaces, savedPlaces ->
+                listOf(base, widgetPlaces, savedPlaces)
             }
                 .distinctUntilChanged()
                 .collectLatest {

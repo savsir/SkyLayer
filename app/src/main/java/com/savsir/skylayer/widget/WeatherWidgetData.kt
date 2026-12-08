@@ -1,6 +1,7 @@
 package com.savsir.skylayer.widget
 
 import android.content.Context
+import android.content.res.Configuration
 import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import com.savsir.skylayer.R
@@ -15,6 +16,7 @@ import com.savsir.skylayer.ui.format.UnitFormat
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Everything the widget shows, already formatted, so the layouts only place text and icons. */
 internal data class WeatherWidgetData(
@@ -64,6 +66,9 @@ internal data class WeatherWidgetData(
             placeNameOverride: String? = null,
             nowMillis: Long = System.currentTimeMillis()
         ): WeatherWidgetData {
+            val localized = localizedContext(context, settings)
+            val locales = localized.resources.configuration.locales
+            val locale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
             val unit = settings.temperatureUnit
             val effect = weather.resolveEffectType(nowMillis)
             val hasWeather = weather.updatedAtMillis > 0L
@@ -75,8 +80,8 @@ internal data class WeatherWidgetData(
             val hours = forecast?.let { fc ->
                 val zone = ZoneOffset.ofTotalSeconds(fc.utcOffsetSeconds)
                 val formatter = DateTimeFormatter
-                    .ofPattern(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h a")
-                    .withLocale(context.resources.configuration.locales[0])
+                    .ofPattern(if (DateFormat.is24HourFormat(localized)) "HH:mm" else "h a")
+                    .withLocale(locale)
                     .withZone(zone)
                 // The hour already under way is the reading at the top, so the list starts at the next one
                 fc.hoursFrom(nowMillis, MAX_HOURS + 1)
@@ -87,25 +92,29 @@ internal data class WeatherWidgetData(
                             label = formatter.format(Instant.ofEpochMilli(hour.timeMillis)),
                             effect = hour.effectType,
                             temperature = UnitFormat.temperature(hour.temperatureCelsius, unit),
-                            precipitation = hour.precipitationProbability?.let { precipitationText(context, it) }
+                            precipitation = hour.precipitationProbability?.let { precipitationText(localized, it) }
                         )
                     }
             }.orEmpty()
 
             val days = forecast?.let { fc ->
+                val zone = ZoneOffset.ofTotalSeconds(fc.utcOffsetSeconds)
+                val todayDate = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
                 val formatter = DateTimeFormatter
                     .ofPattern("EEE")
-                    .withLocale(context.resources.configuration.locales[0])
-                    .withZone(ZoneOffset.ofTotalSeconds(fc.utcOffsetSeconds))
+                    .withLocale(locale)
+                    .withZone(zone)
                 fc.daysFrom(nowMillis, MAX_DAYS).map { day ->
-                    val isToday = nowMillis >= day.startMillis
+                    val dayDate = Instant.ofEpochMilli(day.startMillis).atZone(zone).toLocalDate()
+                    val isToday = dayDate == todayDate
                     WeatherWidgetDay(
-                        label = if (isToday) context.getString(R.string.widget_today)
-                        else formatter.format(Instant.ofEpochMilli(day.startMillis)),
+                        label = if (isToday) localized.getString(R.string.widget_today)
+                        else formatter.format(Instant.ofEpochMilli(day.startMillis))
+                            .replaceFirstChar { it.titlecase(locale) },
                         effect = day.effectType ?: if (isToday) effect else WeatherEffectType.CLOUDY,
                         high = UnitFormat.temperature(day.maxCelsius, unit),
                         low = UnitFormat.temperature(day.minCelsius, unit),
-                        precipitation = day.precipitationProbabilityMax?.let { precipitationText(context, it) }
+                        precipitation = day.precipitationProbabilityMax?.let { precipitationText(localized, it) }
                     )
                 }
             }.orEmpty()
@@ -113,23 +122,35 @@ internal data class WeatherWidgetData(
             return WeatherWidgetData(
                 hasWeather = hasWeather,
                 effect = effect,
-                temperature = if (hasWeather) UnitFormat.temperature(weather.temperatureCelsius, unit) else "--°",
-                condition = context.getString(effect.labelRes),
+                temperature = if (hasWeather) {
+                    UnitFormat.temperature(weather.temperatureCelsius, unit)
+                } else {
+                    localized.getString(R.string.studio_temperature_unknown)
+                },
+                condition = localized.getString(effect.labelRes),
                 place = place,
-                precipitationToday = today?.precipitationProbabilityMax?.let { precipitationText(context, it) },
+                precipitationToday = today?.precipitationProbabilityMax?.let { precipitationText(localized, it) },
                 highLow = today?.let {
-                    context.getString(
+                    localized.getString(
                         R.string.widget_high_low,
                         UnitFormat.temperature(it.maxCelsius, unit),
                         UnitFormat.temperature(it.minCelsius, unit)
                     )
                 },
-                wind = UnitFormat.windSpeed(context, weather.windSpeedKmh, settings.windSpeedUnit),
+                wind = UnitFormat.windSpeed(localized, weather.windSpeedKmh, settings.windSpeedUnit),
                 hours = hours,
                 days = days,
                 placeId = placeId,
                 isStale = isStale
             )
+        }
+
+        private fun localizedContext(context: Context, settings: UserSettings): Context {
+            val tag = settings.language.tag
+            if (tag.isEmpty()) return context
+            val config = Configuration(context.resources.configuration)
+            config.setLocale(Locale.forLanguageTag(tag))
+            return context.createConfigurationContext(config)
         }
 
         private fun precipitationText(context: Context, percent: Int): String =
