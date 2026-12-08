@@ -27,6 +27,8 @@ import com.savsir.skylayer.domain.model.WeatherAlertType
 import com.savsir.skylayer.domain.model.WeatherEffectType
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
+import com.savsir.skylayer.domain.model.ForecastModel
+import com.savsir.skylayer.domain.model.ModelComparison
 import com.savsir.skylayer.engine.lockscreen.ShizukuLockWallpaper
 import com.savsir.skylayer.worker.DailySummaryWorker
 import com.savsir.skylayer.worker.WeatherSyncWorker
@@ -442,6 +444,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             refreshWeather()
         }
     }
+
+    /** Switches the Open-Meteo model, then refetches the current weather and the saved places with it. */
+    fun setForecastModel(model: ForecastModel) {
+        viewModelScope.launch {
+            container.preferences.updateSettings { it.copy(forecastModel = model) }
+            refreshWeather()
+            container.preferences.savedPlacesFlow.first().forEach { refreshPlace(it.id) }
+        }
+    }
+
+    /** Every model's reading for the current spot, for the settings' comparison. */
+    suspend fun compareForecastModels(): Result<ModelComparison> =
+        container.weatherRepository.compareModels()
 
     fun saveOpenWeatherApiKey(apiKey: String) {
         viewModelScope.launch {

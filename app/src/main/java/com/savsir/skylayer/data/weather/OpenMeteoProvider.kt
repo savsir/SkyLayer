@@ -3,12 +3,16 @@ package com.savsir.skylayer.data.weather
 import com.savsir.skylayer.domain.model.AirQuality
 import com.savsir.skylayer.domain.model.CitySearchResult
 import com.savsir.skylayer.domain.model.DailyForecast
+import com.savsir.skylayer.domain.model.ForecastModel
+import com.savsir.skylayer.domain.model.ModelHour
+import com.savsir.skylayer.domain.model.ModelReading
 import com.savsir.skylayer.domain.model.HourlyForecast
 import com.savsir.skylayer.domain.model.WeatherForecast
 import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import kotlinx.serialization.SerialName
@@ -33,10 +37,18 @@ class OpenMeteoProvider(
         latitude: Double,
         longitude: Double,
         locationNameHint: String
+    ): WeatherState = fetchCurrentWeather(latitude, longitude, locationNameHint, ForecastModel.BEST_MATCH)
+
+    suspend fun fetchCurrentWeather(
+        latitude: Double,
+        longitude: Double,
+        locationNameHint: String,
+        model: ForecastModel
     ): WeatherState {
         val response: OpenMeteoResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
+            modelParameter(model)
             parameter("current", "temperature_2m,weather_code,is_day,cloud_cover,wind_speed_10m,wind_direction_10m")
             parameter("daily", "sunrise,sunset")
             parameter("forecast_days", 1)
@@ -107,11 +119,13 @@ class OpenMeteoProvider(
     suspend fun fetchWeatherBundle(
         latitude: Double,
         longitude: Double,
-        locationNameHint: String = ""
+        locationNameHint: String = "",
+        model: ForecastModel = ForecastModel.BEST_MATCH
     ): WeatherBundle {
         val response: BundleResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
+            modelParameter(model)
             parameter("current", CURRENT_BUNDLE_PARAMS)
             parameter("hourly", HOURLY_PARAMS)
             parameter("daily", DAILY_PARAMS)
@@ -176,10 +190,15 @@ class OpenMeteoProvider(
      * Hours and days ahead for the weather screen and the widgets (Open-Meteo, whichever provider gives the current
      * weather). Times come as Unix seconds, so nothing here depends on the phone's time zone.
      */
-    suspend fun fetchForecast(latitude: Double, longitude: Double): WeatherForecast {
+    suspend fun fetchForecast(
+        latitude: Double,
+        longitude: Double,
+        model: ForecastModel = ForecastModel.BEST_MATCH
+    ): WeatherForecast {
         val response: ForecastResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
             parameter("latitude", latitude)
             parameter("longitude", longitude)
+            modelParameter(model)
             parameter("hourly", HOURLY_PARAMS)
             parameter("daily", DAILY_PARAMS)
             parameter("forecast_days", FORECAST_DAYS)
@@ -192,6 +211,58 @@ class OpenMeteoProvider(
             utcOffsetSeconds = response.utcOffsetSeconds,
             hourly = parseHourly(response.hourly),
             daily = parseDaily(response.daily)
+        )
+    }
+
+    /**
+     * What one model says now and for the next [COMPARISON_HOURS] hours, for comparing the models
+     * side by side. Asks for the precipitation amounts as well as the weather code, so a model that
+     * calls a trace of snow "snow" can be told from one that expects real snowfall.
+     */
+    suspend fun fetchModelReading(latitude: Double, longitude: Double, model: ForecastModel): ModelReading {
+        val response: ComparisonResponse = httpClient.get("https://api.open-meteo.com/v1/forecast") {
+            parameter("latitude", latitude)
+            parameter("longitude", longitude)
+            modelParameter(model)
+            parameter("current", COMPARISON_CURRENT_PARAMS)
+            parameter("hourly", COMPARISON_HOURLY_PARAMS)
+            parameter("forecast_hours", COMPARISON_HOURS)
+            parameter("timezone", "auto")
+            parameter("timeformat", "unixtime")
+        }.body()
+
+        val current = response.current
+        val hourly = response.hourly
+        val hours = hourly?.let { block ->
+            block.time.indices.mapNotNull { i ->
+                val code = block.weatherCode.getOrNull(i) ?: return@mapNotNull null
+                ModelHour(
+                    timeMillis = block.time[i] * 1000L,
+                    effectType = WeatherCodeMapper.fromWmoCode(
+                        wmoCode = code,
+                        isDaylight = block.isDay.getOrNull(i) != 0,
+                        windSpeedKmh = 0.0
+                    ),
+                    precipitationMm = block.precipitation.getOrNull(i)?.takeIf { it.isFinite() && it >= 0.0 },
+                    snowfallCm = block.snowfall.getOrNull(i)?.takeIf { it.isFinite() && it >= 0.0 },
+                    precipitationProbability = block.precipitationProbability.getOrNull(i)?.coerceIn(0, 100)
+                )
+            }
+        }.orEmpty()
+
+        return ModelReading(
+            effectType = WeatherCodeMapper.fromWmoCode(
+                wmoCode = current.weatherCode,
+                isDaylight = current.isDay == 1,
+                windSpeedKmh = current.windSpeed10m ?: 0.0
+            ),
+            weatherCode = current.weatherCode,
+            temperatureCelsius = current.temperature2m,
+            precipitationMm = current.precipitation?.takeIf { it.isFinite() && it >= 0.0 },
+            snowfallCm = current.snowfall?.takeIf { it.isFinite() && it >= 0.0 },
+            cloudCoverPercent = current.cloudCover?.coerceIn(0, 100),
+            hours = hours,
+            utcOffsetSeconds = response.utcOffsetSeconds
         )
     }
 
@@ -327,6 +398,35 @@ class OpenMeteoProvider(
     )
 
     @Serializable
+    internal data class ComparisonResponse(
+        @SerialName("utc_offset_seconds") val utcOffsetSeconds: Int = 0,
+        val current: ComparisonCurrent,
+        val hourly: ComparisonHourly? = null
+    )
+
+    // Not every model reports every value (UKMO has no showers, some have no probability): all optional
+    @Serializable
+    internal data class ComparisonCurrent(
+        @SerialName("temperature_2m") val temperature2m: Double,
+        @SerialName("weather_code") val weatherCode: Int,
+        @SerialName("is_day") val isDay: Int = 1,
+        val precipitation: Double? = null,
+        val snowfall: Double? = null,
+        @SerialName("cloud_cover") val cloudCover: Int? = null,
+        @SerialName("wind_speed_10m") val windSpeed10m: Double? = null
+    )
+
+    @Serializable
+    internal data class ComparisonHourly(
+        val time: List<Long> = emptyList(),
+        @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
+        val precipitation: List<Double?> = emptyList(),
+        val snowfall: List<Double?> = emptyList(),
+        @SerialName("precipitation_probability") val precipitationProbability: List<Int?> = emptyList(),
+        @SerialName("is_day") val isDay: List<Int?> = emptyList()
+    )
+
+    @Serializable
     internal data class ForecastResponse(
         @SerialName("utc_offset_seconds") val utcOffsetSeconds: Int = 0,
         val hourly: ForecastHourly? = null,
@@ -405,6 +505,20 @@ class OpenMeteoProvider(
         val longitude: Double
     )
 }
+
+/** Pins one model; best match is Open-Meteo's own default, so it is left out of the request. */
+private fun HttpRequestBuilder.modelParameter(model: ForecastModel) {
+    if (model != ForecastModel.BEST_MATCH) parameter("models", model.apiId)
+}
+
+/** Hours ahead in a model comparison, starting with the current hour. */
+private const val COMPARISON_HOURS = 6
+
+private const val COMPARISON_CURRENT_PARAMS =
+    "temperature_2m,weather_code,is_day,precipitation,snowfall,cloud_cover,wind_speed_10m"
+
+private const val COMPARISON_HOURLY_PARAMS =
+    "weather_code,precipitation,snowfall,precipitation_probability,is_day"
 
 /** Days of forecast: the weather screen lists a week; the widgets use the first three. */
 private const val FORECAST_DAYS = 7

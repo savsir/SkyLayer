@@ -273,6 +273,8 @@ data class WallpaperConfig(
 data class UserSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val providerType: WeatherProviderType = WeatherProviderType.OPEN_METEO,
+    /** The Open-Meteo model the weather comes from (see [ForecastModel]). */
+    val forecastModel: ForecastModel = ForecastModel.BEST_MATCH,
     val openWeatherApiKey: String = "",
     val locationMode: LocationMode = LocationMode.GPS,
     val manualCityName: String = "",

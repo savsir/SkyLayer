@@ -351,4 +351,18 @@
     <string name="privacy_device_body">Duvar kâğıdın, özne maskesi (ML Kit cihazda çalışır; modeli Google Play hizmetleri indirir), ayarların, kayıtlı konumların ve hava önbelleği. Bulut yedekleme kapalı olduğu için bunlar buluta yedeklenmez.</string>
     <string name="privacy_permissions_title">İzinler ve nedenleri</string>
     <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: veri alma ve çevrimdışı göstergesi\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: konum\n• POST_NOTIFICATIONS: hava uyarıları\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: Shizuku kilit ekranı özelliği\n\nShizuku isteğe bağlıdır.</string>
+    <string name="unit_snow_cm">%1$s cm</string>
+    <string name="forecast_model_title">Tahmin modeli</string>
+    <string name="forecast_model_best_match">Otomatik (en iyi eşleşme)</string>
+    <string name="forecast_model_desc">Aynı konum için tüm modeller yan yana. Dışarıya bak, karşılaştır ve gerçeğe uyanı seç; ana ekran, duvar kağıdı ve widget\'lar onu kullanır. Modeller en çok yağmur ve kar konusunda ayrışır.</string>
+    <string name="forecast_model_refresh">Yeniden karşılaştır</string>
+    <string name="forecast_model_load_failed">Modeller karşılaştırılamadı. Bağlantıyı ve konumu kontrol edip yeniden dene.</string>
+    <string name="forecast_model_unavailable">Bu model bu konum için yanıt vermedi.</string>
+    <string name="forecast_model_now">Şimdi: %1$s · %2$s</string>
+    <string name="forecast_model_next_hours">Sonraki %1$d sa: %2$s</string>
+    <string name="forecast_model_dry">yağış yok</string>
+    <string name="forecast_model_trace">eser miktar</string>
+    <string name="forecast_model_snow">kar %1$s</string>
+    <string name="forecast_model_probability">en çok %%%1$d olasılık</string>
+    <string name="forecast_model_percent">%%%1$d</string>
 </resources>

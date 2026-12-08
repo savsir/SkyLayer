@@ -168,6 +168,8 @@ fun SkyLayerSheetHost(
             onLanguageChanged = { viewModel.setLanguage(it) },
             onProviderChanged = { viewModel.setProvider(it) },
             onSaveApiKey = { viewModel.saveOpenWeatherApiKey(it) },
+            onForecastModelChanged = { viewModel.setForecastModel(it) },
+            onCompareForecastModels = { viewModel.compareForecastModels() },
             onSyncIntervalChanged = { viewModel.setSyncInterval(it) },
             onTemperatureUnitChanged = { viewModel.setTemperatureUnit(it) },
             onWindSpeedUnitChanged = { viewModel.setWindSpeedUnit(it) },

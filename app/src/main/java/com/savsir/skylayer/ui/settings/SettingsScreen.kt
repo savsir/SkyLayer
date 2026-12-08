@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Cloud
@@ -109,6 +110,8 @@ import com.savsir.skylayer.R
 import com.savsir.skylayer.domain.model.AlertThresholds
 import com.savsir.skylayer.domain.model.AppLanguage
 import com.savsir.skylayer.domain.model.EffectDuration
+import com.savsir.skylayer.domain.model.ForecastModel
+import com.savsir.skylayer.domain.model.ModelComparison
 import com.savsir.skylayer.domain.model.PrecipitationUnit
 import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.SyncInterval
@@ -156,6 +159,8 @@ fun SettingsScreen(
     onLanguageChanged: (AppLanguage) -> Unit,
     onProviderChanged: (WeatherProviderType) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    onForecastModelChanged: (ForecastModel) -> Unit,
+    onCompareForecastModels: suspend () -> Result<ModelComparison>,
     onSyncIntervalChanged: (SyncInterval) -> Unit,
     onTemperatureUnitChanged: (TemperatureUnit) -> Unit,
     onWindSpeedUnitChanged: (WindSpeedUnit) -> Unit,
@@ -180,6 +185,7 @@ fun SettingsScreen(
     // currentState only changes once its animation has fully settled.
     var category by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     var showPrivacy by rememberSaveable { mutableStateOf(false) }
+    var showModels by rememberSaveable { mutableStateOf(false) }
 
     // Seekable so the back gesture can scrub the sub-page → list transition with the finger
     val pageState = remember { SeekableTransitionState(category) }
@@ -286,10 +292,21 @@ fun SettingsScreen(
                 )
 
                 SettingsCategory.WEATHER -> SettingsGroup(
-                    items = listOf(
-                        { ProviderItem(settings, onProviderChanged, onSaveApiKey) },
-                        { SyncIntervalItem(settings.syncInterval, onSyncIntervalChanged) }
-                    )
+                    items = buildList<@Composable () -> Unit> {
+                        add { ProviderItem(settings, onProviderChanged, onSaveApiKey) }
+                        // The model only applies to Open-Meteo; OpenWeatherMap picks its own
+                        if (settings.providerType == WeatherProviderType.OPEN_METEO) {
+                            add {
+                                NavigationItem(
+                                    icon = Icons.Rounded.Insights,
+                                    title = stringResource(R.string.forecast_model_title),
+                                    summary = settings.forecastModel.title(),
+                                    onClick = { showModels = true }
+                                )
+                            }
+                        }
+                        add { SyncIntervalItem(settings.syncInterval, onSyncIntervalChanged) }
+                    }
                 )
 
                 SettingsCategory.UNITS -> SettingsGroup(
@@ -497,6 +514,14 @@ fun SettingsScreen(
         }
     }
 
+    if (showModels) {
+        ForecastModelSheet(
+            settings = settings,
+            onLoad = onCompareForecastModels,
+            onSelect = onForecastModelChanged,
+            onDismiss = { showModels = false }
+        )
+    }
     if (showPrivacy) {
         PrivacyBottomSheet(onDismiss = { showPrivacy = false })
     }

@@ -3,6 +3,8 @@ package com.savsir.skylayer.data.weather
 import com.savsir.skylayer.data.local.SkyLayerPreferences
 import com.savsir.skylayer.data.location.LocationTracker
 import com.savsir.skylayer.domain.model.CitySearchResult
+import com.savsir.skylayer.domain.model.ForecastModel
+import com.savsir.skylayer.domain.model.ModelComparison
 import com.savsir.skylayer.domain.model.LocationMode
 import com.savsir.skylayer.domain.model.PlaceWeather
 import com.savsir.skylayer.domain.model.SavedPlace
@@ -12,6 +14,7 @@ import com.savsir.skylayer.domain.model.WeatherProviderType
 import com.savsir.skylayer.domain.model.WeatherState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -105,7 +108,7 @@ class WeatherRepository(
 
             if (settings.providerType == WeatherProviderType.OPEN_METEO) {
                 val bundleResult = runCatching {
-                    openMeteoProvider.fetchWeatherBundle(lat, lon, nameHint)
+                    openMeteoProvider.fetchWeatherBundle(lat, lon, nameHint, settings.forecastModel)
                 }
                 (bundleResult.exceptionOrNull() as? CancellationException)?.let { throw it }
                 if (bundleResult.isFailure) {
@@ -131,7 +134,7 @@ class WeatherRepository(
             }
 
             // Optional as well: without a forecast the widgets only show the current weather
-            val forecastRequest = async { optional { openMeteoProvider.fetchForecast(lat, lon) } }
+            val forecastRequest = async { optional { openMeteoProvider.fetchForecast(lat, lon, settings.forecastModel) } }
 
             var apiKeyRejected = false
             var fallbackForecast: WeatherForecast? = null
@@ -142,11 +145,11 @@ class WeatherRepository(
                 apiKeyRejected = primaryError is InvalidApiKeyException
                 val existingForecast = forecastRequest.await()
                 if (existingForecast == null) {
-                    val bundle = openMeteoProvider.fetchWeatherBundle(lat, lon, nameHint)
+                    val bundle = openMeteoProvider.fetchWeatherBundle(lat, lon, nameHint, settings.forecastModel)
                     fallbackForecast = bundle.forecast
                     bundle.weather
                 } else {
-                    openMeteoProvider.fetchCurrentWeather(lat, lon, nameHint)
+                    openMeteoProvider.fetchCurrentWeather(lat, lon, nameHint, settings.forecastModel)
                 }
             }
             // runCatching also catches cancellation; it must not turn into a "weather error"
@@ -187,10 +190,11 @@ class WeatherRepository(
      * Cancellation is rethrown, never reported as a failure.
      */
     suspend fun refreshPlace(place: SavedPlace): Result<PlaceWeather> {
+        val model = preferences.snapshotFlow.first().settings.forecastModel
         val (fetched, air) = coroutineScope {
             val airRequest = async { optional { openMeteoProvider.fetchAirQuality(place.latitude, place.longitude) } }
             val bundleResult = runCatching {
-                openMeteoProvider.fetchWeatherBundle(place.latitude, place.longitude, place.name)
+                openMeteoProvider.fetchWeatherBundle(place.latitude, place.longitude, place.name, model)
             }
             (bundleResult.exceptionOrNull() as? CancellationException)?.let { throw it }
             if (bundleResult.isFailure) {
@@ -217,6 +221,41 @@ class WeatherRepository(
         )
         preferences.savePlaceWeather(place.id, value)
         return Result.success(value)
+    }
+
+    /**
+     * Asks every [ForecastModel] about the same spot at once, so they can be compared side by side.
+     * The spot is the one the weather was last fetched for (what the home screen shows), or the
+     * chosen city or current position when there is none yet. A model that fails only fails its
+     * own row; the whole comparison fails only when there is no spot to ask about.
+     */
+    suspend fun compareModels(): Result<ModelComparison> {
+        val snapshot = preferences.snapshotFlow.first()
+        val settings = snapshot.settings
+        val cachedLat = snapshot.weather.latitude
+        val cachedLon = snapshot.weather.longitude
+        val (lat, lon, name) = when {
+            cachedLat != null && cachedLon != null ->
+                Triple(cachedLat, cachedLon, snapshot.weather.locationName)
+            settings.locationMode == LocationMode.MANUAL_CITY &&
+                settings.manualLatitude != null && settings.manualLongitude != null ->
+                Triple(settings.manualLatitude, settings.manualLongitude, settings.manualCityName)
+            else -> locationTracker.getCurrentPosition()?.let { Triple(it.latitude, it.longitude, "") }
+                ?: run {
+                    currentCoroutineContext().ensureActive()
+                    return Result.failure(LocationUnavailableException())
+                }
+        }
+        val readings = coroutineScope {
+            ForecastModel.entries.map { model ->
+                async {
+                    val reading = runCatching { openMeteoProvider.fetchModelReading(lat, lon, model) }
+                    (reading.exceptionOrNull() as? CancellationException)?.let { throw it }
+                    model to reading
+                }
+            }.awaitAll()
+        }
+        return Result.success(ModelComparison(locationName = name, readings = readings))
     }
 
     suspend fun searchCities(query: String, languageTag: String): Result<List<CitySearchResult>> {

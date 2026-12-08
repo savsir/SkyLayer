@@ -27,6 +27,7 @@ import com.savsir.skylayer.domain.model.SavedPlace
 import com.savsir.skylayer.domain.model.SavedPlaces
 import com.savsir.skylayer.domain.model.SkyLayerSnapshot
 import com.savsir.skylayer.domain.model.SyncInterval
+import com.savsir.skylayer.domain.model.ForecastModel
 import com.savsir.skylayer.domain.model.PrecipitationUnit
 import com.savsir.skylayer.domain.model.PressureUnit
 import com.savsir.skylayer.domain.model.TemperatureUnit
@@ -143,6 +144,7 @@ class SkyLayerPreferences(private val context: Context) {
 
         val LANGUAGE = stringPreferencesKey("language")
         val PROVIDER_TYPE = stringPreferencesKey("provider_type")
+        val FORECAST_MODEL = stringPreferencesKey("forecast_model")
         val OWM_API_KEY = stringPreferencesKey("owm_api_key")
         val LOCATION_MODE = stringPreferencesKey("location_mode")
         val MANUAL_CITY_NAME = stringPreferencesKey("manual_city_name")
@@ -419,6 +421,7 @@ class SkyLayerPreferences(private val context: Context) {
             val updated = transform(current)
             prefs[Keys.LANGUAGE] = updated.language.name
             prefs[Keys.PROVIDER_TYPE] = updated.providerType.name
+            prefs[Keys.FORECAST_MODEL] = updated.forecastModel.name
             prefs[Keys.OWM_API_KEY] = updated.openWeatherApiKey
             prefs[Keys.LOCATION_MODE] = updated.locationMode.name
             prefs[Keys.MANUAL_CITY_NAME] = updated.manualCityName
@@ -522,6 +525,7 @@ class SkyLayerPreferences(private val context: Context) {
     private fun readUserSettings(prefs: Preferences): UserSettings = UserSettings(
         language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
         providerType = enumOrDefault(prefs[Keys.PROVIDER_TYPE], WeatherProviderType.OPEN_METEO),
+        forecastModel = enumOrDefault(prefs[Keys.FORECAST_MODEL], ForecastModel.BEST_MATCH),
         openWeatherApiKey = prefs[Keys.OWM_API_KEY] ?: "",
         locationMode = enumOrDefault(prefs[Keys.LOCATION_MODE], LocationMode.GPS),
         manualCityName = prefs[Keys.MANUAL_CITY_NAME] ?: "",

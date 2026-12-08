@@ -352,4 +352,18 @@
     <string name="privacy_device_body">Your wallpaper, the subject mask (ML Kit runs on the device; Google Play services downloads the model), your settings, saved places and the weather cache. Cloud backup is turned off, so none of this is uploaded to a backup.</string>
     <string name="privacy_permissions_title">Permissions and why</string>
     <string name="privacy_permissions_body">• INTERNET, ACCESS_NETWORK_STATE: fetching data and the offline indicator\n• ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION: location\n• POST_NOTIFICATIONS: weather alerts\n• RECEIVE_BOOT_COMPLETED, SET_WALLPAPER: the Shizuku lock screen feature\n\nShizuku is optional.</string>
+    <string name="unit_snow_cm">%1$s cm</string>
+    <string name="forecast_model_title">Forecast model</string>
+    <string name="forecast_model_best_match">Automatic (best match)</string>
+    <string name="forecast_model_desc">Every model for the same spot, side by side. Look outside, compare, and pick the one that matches; the home screen, the wallpaper and the widgets then use it. Models often disagree most about rain and snow.</string>
+    <string name="forecast_model_refresh">Compare again</string>
+    <string name="forecast_model_load_failed">Could not compare the models. Check the connection and the location, then try again.</string>
+    <string name="forecast_model_unavailable">This model did not answer for this spot.</string>
+    <string name="forecast_model_now">Now: %1$s · %2$s</string>
+    <string name="forecast_model_next_hours">Next %1$d h: %2$s</string>
+    <string name="forecast_model_dry">no precipitation</string>
+    <string name="forecast_model_trace">trace</string>
+    <string name="forecast_model_snow">snow %1$s</string>
+    <string name="forecast_model_probability">up to %1$d%% chance</string>
+    <string name="forecast_model_percent">%1$d%%</string>
 </resources>
