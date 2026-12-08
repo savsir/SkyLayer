@@ -30,9 +30,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
@@ -144,7 +147,7 @@ internal fun HourlyStrip(
 
             LazyRow(
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(HourItemSpacing)
             ) {
                 itemsIndexed(hours, key = { _, hour -> hour.timeMillis }) { index, hour ->
                     val isNow = nowMillis >= hour.timeMillis && nowMillis < hour.timeMillis + WeatherForecast.HOUR_MS
@@ -180,6 +183,8 @@ internal fun HourlyStrip(
     }
 }
 
+private val HourItemSpacing = 4.dp
+
 @Composable
 internal fun HourItem(
     label: String,
@@ -200,142 +205,154 @@ internal fun HourItem(
 ) {
     val container = if (isNow) MaterialTheme.colorScheme.primary else Color.Transparent
     val content = if (isNow) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val sparklineColor = if (isNow) content.copy(alpha = 0.8f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+    // Opaque (pre-blended) so the overlapping round caps where neighbouring segments meet
+    // don't paint twice and show up as lighter spots
+    val sparklineColor = if (isNow) {
+        content.copy(alpha = 0.8f).compositeOver(container)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+            .compositeOver(MaterialTheme.colorScheme.surfaceContainer)
+    }
     val sparklineDotColor = if (isNow) content else MaterialTheme.colorScheme.primary
 
-    Surface(
-        shape = RoundedCornerShape(percent = 50),
-        color = container,
-        contentColor = content
+    // A plain background instead of Surface: Surface clips its content, which would cut the
+    // temperature line off at the item's edge and leave gaps between neighbouring hours.
+    Box(
+        modifier = Modifier.background(container, RoundedCornerShape(percent = 50))
     ) {
-        Column(
-            modifier = Modifier
-                .width(66.dp)
-                .padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            Icon(
-                imageVector = effect.iconVector(),
-                contentDescription = stringResource(effect.labelRes),
-                modifier = Modifier.size(26.dp)
-            )
-            when (metric) {
-                HourlyMetric.TEMPERATURE -> {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(18.dp)
-                    ) {
-                        val padY = 4.dp.toPx()
-                        val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
-                        val span = maxTemp - minTemp
-                        fun yFor(temp: Double): Float {
-                            val norm = if (span < 0.01) 0.5f else ((temp - minTemp) / span).toFloat().coerceIn(0f, 1f)
-                            return padY + (1f - norm) * usableH
-                        }
-                        val cx = size.width / 2f
-                        val yThis = yFor(thisTemp)
-                        val strokePx = 2.dp.toPx()
-
-                        val path = Path()
-                        when {
-                            prevTemp != null && nextTemp != null -> {
-                                val yLeft = (yFor(prevTemp) + yThis) / 2f
-                                val yRight = (yThis + yFor(nextTemp)) / 2f
-                                path.moveTo(0f, yLeft)
-                                path.quadraticTo(cx, yThis, size.width, yRight)
+        CompositionLocalProvider(LocalContentColor provides content) {
+            Column(
+                modifier = Modifier
+                    .width(66.dp)
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(text = label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Icon(
+                    imageVector = effect.iconVector(),
+                    contentDescription = stringResource(effect.labelRes),
+                    modifier = Modifier.size(26.dp)
+                )
+                when (metric) {
+                    HourlyMetric.TEMPERATURE -> {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(18.dp)
+                        ) {
+                            val padY = 4.dp.toPx()
+                            val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+                            val span = maxTemp - minTemp
+                            fun yFor(temp: Double): Float {
+                                val norm = if (span < 0.01) 0.5f else ((temp - minTemp) / span).toFloat().coerceIn(0f, 1f)
+                                return padY + (1f - norm) * usableH
                             }
-                            prevTemp == null && nextTemp != null -> {
-                                val yRight = (yThis + yFor(nextTemp)) / 2f
-                                path.moveTo(cx, yThis)
-                                path.lineTo(size.width, yRight)
+                            val cx = size.width / 2f
+                            val yThis = yFor(thisTemp)
+                            val strokePx = 2.dp.toPx()
+                            // Reach into half of the gap between items so neighbouring segments meet
+                            val leftX = -HourItemSpacing.toPx() / 2f
+                            val rightX = size.width + HourItemSpacing.toPx() / 2f
+    
+                            val path = Path()
+                            when {
+                                prevTemp != null && nextTemp != null -> {
+                                    val yLeft = (yFor(prevTemp) + yThis) / 2f
+                                    val yRight = (yThis + yFor(nextTemp)) / 2f
+                                    path.moveTo(leftX, yLeft)
+                                    path.quadraticTo(cx, yThis, rightX, yRight)
+                                }
+                                prevTemp == null && nextTemp != null -> {
+                                    val yRight = (yThis + yFor(nextTemp)) / 2f
+                                    path.moveTo(cx, yThis)
+                                    path.lineTo(rightX, yRight)
+                                }
+                                prevTemp != null && nextTemp == null -> {
+                                    val yLeft = (yFor(prevTemp) + yThis) / 2f
+                                    path.moveTo(leftX, yLeft)
+                                    path.lineTo(cx, yThis)
+                                }
                             }
-                            prevTemp != null && nextTemp == null -> {
-                                val yLeft = (yFor(prevTemp) + yThis) / 2f
-                                path.moveTo(0f, yLeft)
-                                path.lineTo(cx, yThis)
+                            if (!path.isEmpty) {
+                                drawPath(
+                                    path = path,
+                                    color = sparklineColor,
+                                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                )
                             }
-                        }
-                        if (!path.isEmpty) {
-                            drawPath(
-                                path = path,
-                                color = sparklineColor,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            drawCircle(
+                                color = sparklineDotColor,
+                                radius = 2.75.dp.toPx(),
+                                center = Offset(cx, yThis)
                             )
                         }
-                        drawCircle(
-                            color = sparklineDotColor,
-                            radius = 2.75.dp.toPx(),
-                            center = Offset(cx, yThis)
+                        Text(text = temperature, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        Text(
+                            // Keeps every item the same height whether or not it has a chance of rain
+                            text = precipitationChance?.let { stringResource(R.string.widget_precip_chance, it) } ?: " ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isNow) content else MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1
                         )
                     }
-                    Text(text = temperature, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    Text(
-                        // Keeps every item the same height whether or not it has a chance of rain
-                        text = precipitationChance?.let { stringResource(R.string.widget_precip_chance, it) } ?: " ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isNow) content else MaterialTheme.colorScheme.tertiary,
-                        maxLines = 1
-                    )
-                }
-
-                HourlyMetric.PRECIPITATION -> {
-                    Text(
-                        text = precipitationChance?.let { stringResource(R.string.widget_precip_chance, it) } ?: "–",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isNow) content else MaterialTheme.colorScheme.tertiary,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = precipitationAmount ?: "–",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isNow) content else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                HourlyMetric.WIND -> {
-                    Text(
-                        text = windSpeed ?: "–",
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = " ",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-
-                HourlyMetric.UV -> {
-                    val uvColor = when {
-                        isNow -> content
-                        uvIndex == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> when (uvLevelIndex(uvIndex)) {
-                            0 -> MaterialTheme.colorScheme.onSurfaceVariant
-                            1 -> MaterialTheme.colorScheme.primary
-                            2 -> MaterialTheme.colorScheme.tertiary
-                            else -> MaterialTheme.colorScheme.error
-                        }
+    
+                    HourlyMetric.PRECIPITATION -> {
+                        Text(
+                            text = precipitationChance?.let { stringResource(R.string.widget_precip_chance, it) } ?: "–",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isNow) content else MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = precipitationAmount ?: "–",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isNow) content else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = uvIndex?.let { it.roundToInt().toString() } ?: "–",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = uvColor,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = uvIndex?.let {
-                            uvLevels[uvLevelIndex(it).coerceAtMost(uvLevels.lastIndex)]
-                        } ?: " ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = uvColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+    
+                    HourlyMetric.WIND -> {
+                        Text(
+                            text = windSpeed ?: "–",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = " ",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+    
+                    HourlyMetric.UV -> {
+                        val uvColor = when {
+                            isNow -> content
+                            uvIndex == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> when (uvLevelIndex(uvIndex)) {
+                                0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                                1 -> MaterialTheme.colorScheme.primary
+                                2 -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.error
+                            }
+                        }
+                        Text(
+                            text = uvIndex?.let { it.roundToInt().toString() } ?: "–",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = uvColor,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = uvIndex?.let {
+                                uvLevels[uvLevelIndex(it).coerceAtMost(uvLevels.lastIndex)]
+                            } ?: " ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = uvColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
