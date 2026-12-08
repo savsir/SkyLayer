@@ -12,6 +12,8 @@ class SavedPlacesTest {
 
     @Test fun `id rounds to three decimals`() = assertEquals("41.009,28.978", SavedPlaces.idFor(41.00912, 28.97835))
 
+    @Test fun `id normalizes negative zero near origin`() = assertEquals("0.000,0.000", SavedPlaces.idFor(-0.0001, 0.0001))
+
     @Test fun `adding a known place keeps one copy and the new name`() {
         val out = SavedPlaces.add(listOf(p(41.0, 29.0, "Old")), p(41.0, 29.0, "New"))
         assertEquals(listOf("New"), out.map { it.name })

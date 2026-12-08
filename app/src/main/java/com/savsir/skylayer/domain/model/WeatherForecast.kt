@@ -16,19 +16,28 @@ data class WeatherForecast(
     /** Air quality at the forecast place; null when not fetched or in forecasts saved before it existed. */
     val airQuality: AirQuality? = null
 ) {
-    /** The day [nowMillis] falls in at the forecast place, or null when the forecast has no such day. */
-    fun dayAt(nowMillis: Long): DailyForecast? =
-        daily.indices.firstOrNull { i ->
+    fun dayEndMillis(index: Int): Long =
+        daily.getOrNull(index + 1)?.startMillis ?: (daily[index].startMillis + DAY_MS)
+
+    /** The day [nowMillis] falls in at the forecast place and its end time, or null when the forecast has no such day. */
+    fun dayRangeAt(nowMillis: Long): Pair<DailyForecast, Long>? {
+        for (i in daily.indices) {
             val start = daily[i].startMillis
-            val nextStart = daily.getOrNull(i + 1)?.startMillis ?: (start + DAY_MS)
-            nowMillis >= start && nowMillis < nextStart
-        }?.let { daily[it] }
+            val end = dayEndMillis(i)
+            if (nowMillis >= start && nowMillis < end) return daily[i] to end
+        }
+        return null
+    }
+
+    /** The day [nowMillis] falls in at the forecast place, or null when the forecast has no such day. */
+    fun dayAt(nowMillis: Long): DailyForecast? = dayRangeAt(nowMillis)?.first
 
     /** Up to [count] days from the one [nowMillis] is in. */
     fun daysFrom(nowMillis: Long, count: Int): List<DailyForecast> =
-        daily.asSequence()
-            .filter { it.startMillis + DAY_MS > nowMillis }
+        daily.indices.asSequence()
+            .filter { i -> dayEndMillis(i) > nowMillis }
             .take(count)
+            .map { daily[it] }
             .toList()
 
     /** Up to [count] hours from the one [nowMillis] is in. */

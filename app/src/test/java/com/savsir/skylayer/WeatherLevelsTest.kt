@@ -31,8 +31,8 @@ class WeatherLevelsTest {
         previous = previous
     )
 
-    private fun keyOf(weather: WeatherState): String =
-        EffectClipBaker.clipKey(SkyLayerSnapshot(weather = weather), 1080, 2400, "build")
+    private fun keyOf(weather: WeatherState, nowMillis: Long = System.currentTimeMillis()): String =
+        EffectClipBaker.clipKey(SkyLayerSnapshot(weather = weather), 1080, 2400, "build", nowMillis = nowMillis)
 
     @Test
     fun `wind levels follow the edges without a previous level`() {
@@ -214,6 +214,71 @@ class WeatherLevelsTest {
         // Rain on a hot day has no shimmer, so no split either
         val hotRain = hot.copy(effectType = WeatherEffectType.RAIN)
         assertEquals(keyOf(hotRain), keyOf(hotRain.copy(temperatureCelsius = 25.0)))
+    }
+
+    @Test
+    fun `nighttime partly cloudy ignores heat in clipKey`() {
+        val hotPartlyNight = WeatherState(
+            effectType = WeatherEffectType.PARTLY_CLOUDY,
+            isDaylight = false,
+            temperatureCelsius = 36.0,
+            updatedAtMillis = 1L
+        )
+        val mildPartlyNight = hotPartlyNight.copy(temperatureCelsius = 20.0)
+        assertEquals(keyOf(hotPartlyNight, nowMillis = 1L), keyOf(mildPartlyNight, nowMillis = 1L))
+
+        val hotPartlyDay = hotPartlyNight.copy(isDaylight = true)
+        val mildPartlyDay = mildPartlyNight.copy(isDaylight = true)
+        assertNotEquals(keyOf(hotPartlyDay, nowMillis = 1L), keyOf(mildPartlyDay, nowMillis = 1L))
+    }
+
+    @Test
+    fun `backward clock jump does not trigger afterRain`() {
+        val start = 10_000_000L
+        val raining = syncedEffect(WeatherEffectType.RAIN, start)
+        val jumpedBack = syncedEffect(WeatherEffectType.CLEAR_DAY, start - 60_000L, previous = raining)
+        assertEquals(null, jumpedBack.rainEndedAtMillis)
+        assertFalse(jumpedBack.isAfterRainAt(start - 60_000L))
+
+        // Even an existing rainEndedAtMillis is dropped if the new sync timestamp jumps before it
+        val ended = syncedEffect(WeatherEffectType.CLEAR_DAY, start + 10 * 60_000L, previous = raining)
+        assertEquals(start + 10 * 60_000L, ended.rainEndedAtMillis)
+        val jumpedBeforeEnd = syncedEffect(WeatherEffectType.CLEAR_DAY, start + 5 * 60_000L, previous = ended)
+        assertEquals(null, jumpedBeforeEnd.rainEndedAtMillis)
+    }
+
+    @Test
+    fun `transient null dustMicrograms retains recent prior dustLevel`() {
+        val start = 10_000_000L
+        val dusty = WeatherLevels.settle(
+            fresh = WeatherState(
+                effectType = WeatherEffectType.CLEAR_DAY,
+                dustMicrograms = 200.0,
+                updatedAtMillis = start
+            ),
+            previous = null
+        )
+        assertEquals(2, dusty.dustLevel)
+
+        val transientNull = WeatherLevels.settle(
+            fresh = WeatherState(
+                effectType = WeatherEffectType.CLEAR_DAY,
+                dustMicrograms = null,
+                updatedAtMillis = start + 30 * 60_000L
+            ),
+            previous = dusty
+        )
+        assertEquals(2, transientNull.dustLevel)
+
+        val staleNull = WeatherLevels.settle(
+            fresh = WeatherState(
+                effectType = WeatherEffectType.CLEAR_DAY,
+                dustMicrograms = null,
+                updatedAtMillis = start + 4 * 3_600_000L
+            ),
+            previous = dusty
+        )
+        assertEquals(null, staleNull.dustLevel)
     }
 
     @Test

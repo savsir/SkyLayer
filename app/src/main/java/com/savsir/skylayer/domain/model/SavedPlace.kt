@@ -2,6 +2,7 @@ package com.savsir.skylayer.domain.model
 
 import kotlinx.serialization.Serializable
 import java.util.Locale
+import kotlin.math.abs
 
 /** A city the user keeps beside the current location, shown as its own page on the home screen. */
 @Serializable
@@ -15,7 +16,7 @@ data class SavedPlace(
 
 /**
  * The last weather fetched for a [SavedPlace]. Kept apart from the current location's weather: it
- * never reaches the wallpaper or the widgets.
+ * never reaches the wallpaper, and is read by home screen widgets bound to that place.
  */
 @Serializable
 data class PlaceWeather(
@@ -27,8 +28,11 @@ object SavedPlaces {
     const val MAX_PLACES = 10
 
     /** Coordinates rounded to three decimals (about 100 m), so a city found twice keeps one id. */
-    fun idFor(latitude: Double, longitude: Double): String =
-        "%.3f,%.3f".format(Locale.ROOT, latitude, longitude)
+    fun idFor(latitude: Double, longitude: Double): String {
+        val lat = if (abs(latitude) < 0.0005) 0.0 else latitude
+        val lon = if (abs(longitude) < 0.0005) 0.0 else longitude
+        return "%.3f,%.3f".format(Locale.ROOT, lat, lon)
+    }
 
     fun fromSearch(result: CitySearchResult): SavedPlace {
         return SavedPlace(

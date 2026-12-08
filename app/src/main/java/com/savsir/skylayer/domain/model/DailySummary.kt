@@ -30,8 +30,7 @@ data class DailySummary(
 
         /** The summary of the day [nowMillis] is in, or null when the forecast has no such day. */
         fun of(forecast: WeatherForecast, nowMillis: Long): DailySummary? {
-            val day = forecast.dayAt(nowMillis) ?: return null
-            val dayEnd = day.startMillis + WeatherForecast.DAY_MS
+            val (day, dayEnd) = forecast.dayRangeAt(nowMillis) ?: return null
             val rainFrom = forecast.hourly.firstOrNull { hour ->
                 hour.timeMillis + WeatherForecast.HOUR_MS > nowMillis &&
                     hour.timeMillis < dayEnd &&
@@ -48,8 +47,9 @@ data class DailySummary(
 
         /** The next time after [nowMillis] that the clock in [zone] shows [minutesOfDay]. */
         fun nextRunMillis(nowMillis: Long, zone: ZoneId, minutesOfDay: Int): Long {
+            val clamped = minutesOfDay.coerceIn(0, 24 * 60 - 1)
             val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone)
-            val time = LocalTime.of(minutesOfDay / 60, minutesOfDay % 60)
+            val time = LocalTime.of(clamped / 60, clamped % 60)
             var next = now.with(time)
             if (!next.isAfter(now)) next = next.plusDays(1).with(time)
             return next.toInstant().toEpochMilli()

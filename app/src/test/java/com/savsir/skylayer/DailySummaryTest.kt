@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -75,5 +76,76 @@ class DailySummaryTest {
             midnight + 24 * hourMs + 7 * hourMs + 30 * 60_000L,
             DailySummary.nextRunMillis(after, zone, at730)
         )
+    }
+
+    @Test
+    fun `spring-forward 23-hour DST day ends at next local midnight in daysFrom and DailySummary`() {
+        val zone = ZoneId.of("America/New_York")
+        val day0Start = LocalDate.of(2026, 3, 8).atStartOfDay(zone).toInstant().toEpochMilli()
+        val day1Start = LocalDate.of(2026, 3, 9).atStartOfDay(zone).toInstant().toEpochMilli()
+        val day2Start = LocalDate.of(2026, 3, 10).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals(23 * hourMs, day1Start - day0Start)
+
+        val forecast = WeatherForecast(
+            hourly = listOf(
+                HourlyForecast(
+                    timeMillis = day1Start,
+                    temperatureCelsius = 14.0,
+                    effectType = WeatherEffectType.RAIN,
+                    precipitationProbability = 80
+                )
+            ),
+            daily = listOf(
+                DailyForecast(startMillis = day0Start, maxCelsius = 18.0, minCelsius = 6.0),
+                DailyForecast(startMillis = day1Start, maxCelsius = 21.0, minCelsius = 9.0),
+                DailyForecast(startMillis = day2Start, maxCelsius = 22.0, minCelsius = 10.0)
+            )
+        )
+
+        // During day0, the shower at day1Start (23h after day0Start) belongs to tomorrow, not today
+        val duringDay0 = day0Start + 7 * hourMs
+        val day0Summary = DailySummary.of(forecast, duringDay0)!!
+        assertEquals(18.0, day0Summary.maxCelsius, 0.0)
+        assertNull(day0Summary.rainFromMillis)
+
+        // At day0Start + 23.5h we are already in day1 (00:30 local), so day0 is finished
+        val earlyDay1 = day1Start + 30 * 60_000L
+        assertEquals(listOf(day1Start, day2Start), forecast.daysFrom(earlyDay1, 2).map { it.startMillis })
+        val day1Summary = DailySummary.of(forecast, earlyDay1)!!
+        assertEquals(21.0, day1Summary.maxCelsius, 0.0)
+        assertEquals(day1Start, day1Summary.rainFromMillis)
+    }
+
+    @Test
+    fun `fall-back 25-hour DST day spans 25 hours in daysFrom and DailySummary`() {
+        val zone = ZoneId.of("America/New_York")
+        val day0Start = LocalDate.of(2026, 11, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val day1Start = LocalDate.of(2026, 11, 2).atStartOfDay(zone).toInstant().toEpochMilli()
+        val day2Start = LocalDate.of(2026, 11, 3).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals(25 * hourMs, day1Start - day0Start)
+
+        val hour24 = day0Start + 24 * hourMs // 23:00 local time on the 25-hour day
+        val forecast = WeatherForecast(
+            hourly = listOf(
+                HourlyForecast(
+                    timeMillis = hour24,
+                    temperatureCelsius = 11.0,
+                    effectType = WeatherEffectType.RAIN,
+                    precipitationProbability = 85
+                )
+            ),
+            daily = listOf(
+                DailyForecast(startMillis = day0Start, maxCelsius = 16.0, minCelsius = 5.0),
+                DailyForecast(startMillis = day1Start, maxCelsius = 14.0, minCelsius = 4.0),
+                DailyForecast(startMillis = day2Start, maxCelsius = 15.0, minCelsius = 6.0)
+            )
+        )
+
+        // At 24.5h after day0Start (23:30 local), we are still inside day0
+        val lateDay0 = day0Start + 24 * hourMs + 30 * 60_000L
+        assertEquals(listOf(day0Start, day1Start), forecast.daysFrom(lateDay0, 2).map { it.startMillis })
+        val day0Summary = DailySummary.of(forecast, lateDay0)!!
+        assertEquals(16.0, day0Summary.maxCelsius, 0.0)
+        assertEquals(hour24, day0Summary.rainFromMillis)
     }
 }

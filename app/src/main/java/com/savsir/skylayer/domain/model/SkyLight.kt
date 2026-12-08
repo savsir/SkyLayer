@@ -161,7 +161,8 @@ data class SunPosition(val slot: Int, val southern: Boolean) {
         /** Time from [elapsedSinceSunrise] to the next slot change (within the day), or null at night. */
         fun untilNextSlot(elapsedSinceSunrise: Long, daylightSpan: Long): Long? {
             if (daylightSpan <= 0L || elapsedSinceSunrise >= daylightSpan) return null
-            val next = (slotFor(elapsedSinceSunrise, daylightSpan) + 1) * daylightSpan / SLOTS
+            val slot = slotFor(elapsedSinceSunrise, daylightSpan)
+            val next = ((slot + 1) * daylightSpan + SLOTS - 1) / SLOTS
             return if (next >= daylightSpan) null else next - elapsedSinceSunrise
         }
     }

@@ -34,7 +34,7 @@ data class EffectLevels(
      * The same levels with everything [effect] does not draw reset to its default, so the clip key
      * of, say, a sunny sky ignores the wind and a cloudy one ignores rain intensity.
      */
-    fun relevantTo(effect: WeatherEffectType): EffectLevels {
+    fun relevantTo(effect: WeatherEffectType, isDaylight: Boolean = true): EffectLevels {
         val precipitating = effect.isPrecipitation()
         val clouded = effect == WeatherEffectType.PARTLY_CLOUDY || effect == WeatherEffectType.CLOUDY
         val windy = precipitating && wind > WeatherLevels.WIND_CALM
@@ -47,7 +47,7 @@ data class EffectLevels(
             afterRain = afterRain && !precipitating,
             frost = frost,
             dust = dust,
-            heat = if (effect == WeatherEffectType.CLEAR_DAY || effect == WeatherEffectType.PARTLY_CLOUDY) heat else 0
+            heat = if (isDaylight && (effect == WeatherEffectType.CLEAR_DAY || effect == WeatherEffectType.PARTLY_CLOUDY)) heat else 0
         )
     }
 
@@ -138,16 +138,22 @@ object WeatherLevels {
         }
         val effect = sleetByTemperature(fresh, prior)
         val now = fresh.updatedAtMillis
+        val recentPrior = prior?.takeIf { (now - it.updatedAtMillis) in 0L..RAIN_END_MAX_GAP_MS }
         val rainEndedAt = when {
             effect.isPrecipitation() -> null
             // Only when the last sync is recent: after a long gap the rain is long gone
-            prior != null && prior.effectType.isWet() && now - prior.updatedAtMillis <= RAIN_END_MAX_GAP_MS -> now
-            else -> prior?.rainEndedAtMillis?.takeIf { now - it < AFTER_RAIN_MS }
+            recentPrior != null && recentPrior.effectType.isWet() -> now
+            else -> prior?.rainEndedAtMillis?.takeIf { (now - it) in 0L until AFTER_RAIN_MS }
+        }
+        val dustLevel = when {
+            fresh.dustMicrograms != null -> dustLevel(fresh.dustMicrograms, prior?.dustLevel)
+            recentPrior != null -> recentPrior.dustLevel
+            else -> null
         }
         return fresh.copy(
             effectType = effect,
             frostLevel = frostLevel(fresh.temperatureCelsius, prior?.frostLevel),
-            dustLevel = fresh.dustMicrograms?.let { dustLevel(it, prior?.dustLevel) },
+            dustLevel = dustLevel,
             heatLevel = heatLevel(fresh.temperatureCelsius, prior?.heatLevel),
             rainEndedAtMillis = rainEndedAt,
             windLevel = windLevel,

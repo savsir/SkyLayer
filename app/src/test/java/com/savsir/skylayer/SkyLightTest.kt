@@ -171,6 +171,35 @@ class SkyLightTest {
     }
 
     @Test
+    fun `untilNextSlot never returns 0L when daylightSpan is not divisible by 3`() {
+        for (span in listOf(10L, 11L, 100L, 101L)) {
+            for (elapsed in 0L until span) {
+                val delta = SunPosition.untilNextSlot(elapsed, span) ?: continue
+                assertTrue("delta must be positive for elapsed=$elapsed span=$span", delta > 0L)
+                val currentSlot = SunPosition.slotFor(elapsed, span)
+                assertEquals(currentSlot, SunPosition.slotFor(elapsed + delta - 1, span))
+                assertNotEquals(currentSlot, SunPosition.slotFor(elapsed + delta, span))
+            }
+        }
+
+        for (span in listOf(10 * hour + 1L, 10 * hour + 2L)) {
+            assertTrue(span % 3L != 0L)
+            var elapsed = 0L
+            var transitions = 0
+            while (true) {
+                val delta = SunPosition.untilNextSlot(elapsed, span) ?: break
+                assertTrue("delta must be positive for elapsed=$elapsed span=$span", delta > 0L)
+                val currentSlot = SunPosition.slotFor(elapsed, span)
+                assertEquals(currentSlot, SunPosition.slotFor(elapsed + delta - 1, span))
+                assertNotEquals(currentSlot, SunPosition.slotFor(elapsed + delta, span))
+                elapsed += delta
+                transitions++
+            }
+            assertEquals(2, transitions)
+        }
+    }
+
+    @Test
     fun `meteor showers on their nights only`() {
         val zone = ZoneId.of("Europe/Istanbul")
         fun at(iso: String) = java.time.LocalDateTime.parse(iso).atZone(zone).toInstant().toEpochMilli()

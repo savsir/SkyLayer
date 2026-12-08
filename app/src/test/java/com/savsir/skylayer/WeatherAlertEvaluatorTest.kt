@@ -77,8 +77,22 @@ class WeatherAlertEvaluatorTest {
     @Test
     fun `rain soon fires when dry and an hour ahead is 60 percent`() {
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 60, now + hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 60.0, now + hourMs)),
             evaluate(forecast(rainAtOne))
+        )
+    }
+
+    @Test
+    fun `rain soon skips null precipitation probability`() {
+        val allNull = mildHours().at(1) { it.copy(precipitationProbability = null) }
+        assertTrue(evaluate(forecast(allNull)).isEmpty())
+
+        val nullThenRain = mildHours()
+            .at(1) { it.copy(precipitationProbability = null) }
+            .at(2) { it.copy(precipitationProbability = 75) }
+        assertEquals(
+            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 75.0, now + 2 * hourMs)),
+            evaluate(forecast(nullThenRain))
         )
     }
 
@@ -97,7 +111,7 @@ class WeatherAlertEvaluatorTest {
             ).isEmpty()
         )
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 60, now + hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 60.0, now + hourMs)),
             evaluate(
                 forecast(rainAtOne),
                 lastSent = mapOf(WeatherAlertType.RAIN_SOON to now - 3 * hourMs - 1)
@@ -112,9 +126,9 @@ class WeatherAlertEvaluatorTest {
             .at(6) { it.copy(temperatureCelsius = 35.0, uvIndex = 8.0) }
         assertEquals(
             listOf(
-                WeatherAlert(WeatherAlertType.FROST, 0, now + 3 * hourMs),
-                WeatherAlert(WeatherAlertType.HEAT, 35, now + 6 * hourMs),
-                WeatherAlert(WeatherAlertType.HIGH_UV, 8, now + 6 * hourMs)
+                WeatherAlert(WeatherAlertType.FROST, -0.4, now + 3 * hourMs),
+                WeatherAlert(WeatherAlertType.HEAT, 35.0, now + 6 * hourMs),
+                WeatherAlert(WeatherAlertType.HIGH_UV, 8.0, now + 6 * hourMs)
             ),
             evaluate(forecast(hours))
         )
@@ -124,7 +138,7 @@ class WeatherAlertEvaluatorTest {
     fun `poor air above eighty`() {
         assertTrue(evaluate(forecast(aqi = 80)).isEmpty())
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.POOR_AIR, 81, now)),
+            listOf(WeatherAlert(WeatherAlertType.POOR_AIR, 81.0, now)),
             evaluate(forecast(aqi = 81))
         )
     }
@@ -137,7 +151,7 @@ class WeatherAlertEvaluatorTest {
 
         assertTrue(evaluate(hot, lastSent = mapOf(WeatherAlertType.HEAT to sameDay)).isEmpty())
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.HEAT, 36, now + 4 * hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.HEAT, 36.0, now + 4 * hourMs)),
             evaluate(hot, lastSent = mapOf(WeatherAlertType.HEAT to dayBefore))
         )
     }
@@ -153,7 +167,7 @@ class WeatherAlertEvaluatorTest {
         )
         // 20:30 on phone clock -> allowed even when forecast place is UTC+3 (23:30 there)
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.HEAT, 36, evening + 2 * hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.HEAT, 36.0, evening + 2 * hourMs)),
             evaluate(forecast(hours, utcOffsetSeconds = 3 * 3600), nowMillis = evening, quietZone = ZoneOffset.UTC)
         )
     }
@@ -162,7 +176,7 @@ class WeatherAlertEvaluatorTest {
     fun `disabled types are ignored`() {
         val hours = rainAtOne.at(5) { it.copy(temperatureCelsius = 36.0) }
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.HEAT, 36, now + 5 * hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.HEAT, 36.0, now + 5 * hourMs)),
             evaluate(forecast(hours), enabled = setOf(WeatherAlertType.HEAT))
         )
     }
@@ -173,7 +187,7 @@ class WeatherAlertEvaluatorTest {
             .at(2) { it.copy(windSpeedKmh = 52.4, windGustsKmh = 40.0) }
             .at(4) { it.copy(windSpeedKmh = 49.9) }
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.STRONG_WIND, 52, now + 2 * hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.STRONG_WIND, 52.4, now + 2 * hourMs)),
             evaluate(forecast(hours))
         )
     }
@@ -189,12 +203,12 @@ class WeatherAlertEvaluatorTest {
         val dayBefore = Instant.parse("2026-06-30T23:00:00Z").toEpochMilli()
 
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.STRONG_WIND, 65, now + 3 * hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.STRONG_WIND, 64.6, now + 3 * hourMs)),
             evaluate(windy)
         )
         assertTrue(evaluate(windy, lastSent = mapOf(WeatherAlertType.STRONG_WIND to sameDay)).isEmpty())
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.STRONG_WIND, 65, now + 3 * hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.STRONG_WIND, 64.6, now + 3 * hourMs)),
             evaluate(windy, lastSent = mapOf(WeatherAlertType.STRONG_WIND to dayBefore))
         )
     }
@@ -213,8 +227,8 @@ class WeatherAlertEvaluatorTest {
 
         assertEquals(
             listOf(
-                WeatherAlert(WeatherAlertType.RAIN_SOON, 35, now + hourMs),
-                WeatherAlert(WeatherAlertType.STRONG_WIND, 38, now + 6 * hourMs)
+                WeatherAlert(WeatherAlertType.RAIN_SOON, 35.0, now + hourMs),
+                WeatherAlert(WeatherAlertType.STRONG_WIND, 38.0, now + 6 * hourMs)
             ),
             evaluate(forecast(hours), thresholds = custom)
         )
@@ -227,7 +241,7 @@ class WeatherAlertEvaluatorTest {
 
         assertTrue(evaluate(forecast(hours), nowMillis = night, quietHoursEnabled = true).isEmpty())
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 80, night + hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 80.0, night + hourMs)),
             evaluate(forecast(hours), nowMillis = night, quietHoursEnabled = false)
         )
     }
@@ -249,7 +263,7 @@ class WeatherAlertEvaluatorTest {
             ).isEmpty()
         )
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.HEAT, 36, afternoonEnd + hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.HEAT, 36.0, afternoonEnd + hourMs)),
             evaluate(
                 forecast(afterWindowHours),
                 nowMillis = afternoonEnd,
@@ -273,7 +287,7 @@ class WeatherAlertEvaluatorTest {
             ).isEmpty()
         )
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 70, dawn + hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 70.0, dawn + hourMs)),
             evaluate(
                 forecast(dawnHours),
                 nowMillis = dawn,
@@ -284,7 +298,7 @@ class WeatherAlertEvaluatorTest {
 
         // start == end disables the quiet window even when quietHoursEnabled is true
         assertEquals(
-            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 70, preDawn + hourMs)),
+            listOf(WeatherAlert(WeatherAlertType.RAIN_SOON, 70.0, preDawn + hourMs)),
             evaluate(
                 forecast(preDawnHours),
                 nowMillis = preDawn,

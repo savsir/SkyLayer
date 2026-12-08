@@ -319,7 +319,10 @@ data class SkyLayerSnapshot(
 
     /** Light over the wallpaper; golden only where [DaylightPhase.allowsGolden]. */
     val activeDaylightPhase: DaylightPhase
-        get() = weather.daylightPhaseAt(now).under(activeEffectType)
+        get() {
+            val t = now
+            return weather.daylightPhaseAt(t).under(weather.resolveEffectType(t))
+        }
 
     /**
      * Light of the Studio preview: plain day or night when forced, otherwise the live phase while
@@ -327,117 +330,176 @@ data class SkyLayerSnapshot(
      */
     val studioPreviewDaylightPhase: DaylightPhase
         get() {
-            if (config.sourceMode != EffectSourceMode.PREVIEW) return activeDaylightPhase
-            val isDay = studioPreviewIsDaylight
-            val live = weather.daylightPhaseAt(now)
+            val t = now
+            if (config.sourceMode != EffectSourceMode.PREVIEW) {
+                return weather.daylightPhaseAt(t).under(weather.resolveEffectType(t))
+            }
+            val isDay = previewIsDaylightAt(t)
+            val live = weather.daylightPhaseAt(t)
             val phase = config.previewDaylightMode.forcedPhase ?: when {
                 live.isDay == isDay -> live
                 isDay -> DaylightPhase.DAY
                 else -> DaylightPhase.NIGHT
             }
-            return phase.under(studioPreviewEffectType)
+            return phase.under(previewEffectTypeAt(t))
         }
 
     /** Colors of the sky background, or null when the photo is drawn. */
     val activeSkyPalette: SkyPalette?
-        get() = if (config.skyBackground) SkyPalette.of(weather.skyMomentAt(now), activeEffectType) else null
+        get() {
+            if (!config.skyBackground) return null
+            val t = now
+            return SkyPalette.of(weather.skyMomentAt(t), weather.resolveEffectType(t))
+        }
 
     /** Like [studioPreviewDaylightPhase]: the live moment unless the preview forces day or night. */
     val studioPreviewSkyPalette: SkyPalette?
         get() {
             if (!config.skyBackground) return null
-            if (config.sourceMode != EffectSourceMode.PREVIEW) return activeSkyPalette
-            val isDay = studioPreviewIsDaylight
-            val live = weather.skyMomentAt(now)
+            val t = now
+            if (config.sourceMode != EffectSourceMode.PREVIEW) {
+                return SkyPalette.of(weather.skyMomentAt(t), weather.resolveEffectType(t))
+            }
+            val isDay = previewIsDaylightAt(t)
+            val live = weather.skyMomentAt(t)
             val moment = when {
                 config.previewDaylightMode.forcedPhase == null && live.isDay == isDay -> live
                 isDay -> SkyMoment.NOON
                 else -> SkyMoment.NIGHT
             }
-            return SkyPalette.of(moment, studioPreviewEffectType)
+            return SkyPalette.of(moment, previewEffectTypeAt(t))
         }
 
     /** The moon of tonight, or null for effects that do not show it (only its look matters). */
     val activeMoonPhase: MoonPhase?
-        get() = moonPhaseFor(activeEffectType, activeIsDaylight)
+        get() {
+            val t = now
+            return moonPhaseFor(weather.resolveEffectType(t), weather.isDaylightAt(t), t)
+        }
 
     val studioPreviewMoonPhase: MoonPhase?
-        get() = moonPhaseFor(studioPreviewEffectType, studioPreviewIsDaylight)
+        get() {
+            val t = now
+            return moonPhaseFor(previewEffectTypeAt(t), previewIsDaylightAt(t), t)
+        }
 
-    private fun moonPhaseFor(effect: WeatherEffectType, isDay: Boolean): MoonPhase? {
+    private fun moonPhaseFor(effect: WeatherEffectType, isDay: Boolean, t: Long): MoonPhase? {
         val moonUp = !isDay && (effect == WeatherEffectType.CLEAR_NIGHT || effect == WeatherEffectType.PARTLY_CLOUDY)
         if (!moonUp) return null
-        return MoonPhase.at(now, weather.latitude).copy(eclipsed = SkyCalendar.isTotalLunarEclipseAt(now))
+        return MoonPhase.at(t, weather.latitude).copy(eclipsed = SkyCalendar.isTotalLunarEclipseAt(t))
     }
 
     /** The sun's place in the sky, or null for effects that do not show it (only its look matters). */
     val activeSunPosition: SunPosition?
-        get() = sunPositionFor(activeEffectType, activeIsDaylight)
+        get() {
+            val t = now
+            return sunPositionFor(weather.resolveEffectType(t), weather.isDaylightAt(t), t)
+        }
 
     val studioPreviewSunPosition: SunPosition?
-        get() = sunPositionFor(studioPreviewEffectType, studioPreviewIsDaylight)
+        get() {
+            val t = now
+            if (config.sourceMode != EffectSourceMode.PREVIEW) {
+                return sunPositionFor(weather.resolveEffectType(t), weather.isDaylightAt(t), t)
+            }
+            val effect = previewEffectTypeAt(t)
+            val isDay = previewIsDaylightAt(t)
+            val sunUp = isDay && (effect == WeatherEffectType.CLEAR_DAY || effect == WeatherEffectType.PARTLY_CLOUDY)
+            if (!sunUp) return null
+            val southern = (weather.latitude ?: 0.0) < 0.0
+            val forced = config.previewDaylightMode.forcedPhase
+            if (forced != null) {
+                val slot = when (forced) {
+                    DaylightPhase.DAY -> SunPosition.MIDDAY
+                    DaylightPhase.GOLDEN -> SunPosition.AFTERNOON
+                    DaylightPhase.TWILIGHT, DaylightPhase.NIGHT -> return null
+                }
+                return SunPosition(slot, southern)
+            }
+            // A day forced by the Studio's day/night test at night has no real sun position: midday
+            return if (weather.isDaylightAt(t)) weather.sunPositionAt(t) else SunPosition(SunPosition.MIDDAY, southern)
+        }
 
-    private fun sunPositionFor(effect: WeatherEffectType, isDay: Boolean): SunPosition? {
+    private fun sunPositionFor(effect: WeatherEffectType, isDay: Boolean, t: Long): SunPosition? {
         val sunUp = isDay && (effect == WeatherEffectType.CLEAR_DAY || effect == WeatherEffectType.PARTLY_CLOUDY)
         if (!sunUp) return null
         // A day forced by the Studio's day/night test at night has no real sun position: midday
-        return if (weather.isDaylightAt(now)) weather.sunPositionAt(now) else SunPosition(SunPosition.MIDDAY, (weather.latitude ?: 0.0) < 0.0)
+        return if (weather.isDaylightAt(t)) weather.sunPositionAt(t) else SunPosition(SunPosition.MIDDAY, (weather.latitude ?: 0.0) < 0.0)
     }
 
     /** A meteor shower night under a clear night sky: many more shooting stars. */
     val activeMeteorShower: Boolean
-        get() = meteorShowerFor(activeEffectType)
+        get() {
+            val t = now
+            return meteorShowerFor(weather.resolveEffectType(t), t)
+        }
 
     val studioPreviewMeteorShower: Boolean
-        get() = meteorShowerFor(studioPreviewEffectType)
+        get() {
+            val t = now
+            return meteorShowerFor(previewEffectTypeAt(t), t)
+        }
 
-    private fun meteorShowerFor(effect: WeatherEffectType): Boolean =
-        effect == WeatherEffectType.CLEAR_NIGHT && SkyCalendar.isMeteorShowerNight(now)
+    private fun meteorShowerFor(effect: WeatherEffectType, t: Long): Boolean =
+        effect == WeatherEffectType.CLEAR_NIGHT && SkyCalendar.isMeteorShowerNight(t)
 
     /** Levels of [activeEffectType]; fields it does not draw are neutral (see [EffectLevels.relevantTo]). */
     val activeEffectLevels: EffectLevels
-        get() = WeatherLevels.effectLevels(weather, now).relevantTo(activeEffectType)
+        get() {
+            val t = now
+            return WeatherLevels.effectLevels(weather, t)
+                .relevantTo(weather.resolveEffectType(t), weather.isDaylightAt(t))
+        }
 
     /**
      * Levels for the Studio preview. A chosen preview effect shows its usual look plus the real
      * wind: the cloud cover or rain intensity of the actual weather would say nothing about it.
      */
     val studioPreviewEffectLevels: EffectLevels
-        get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {
-            val live = WeatherLevels.effectLevels(weather, now)
+        get() {
+            val t = now
+            if (config.sourceMode != EffectSourceMode.PREVIEW) {
+                return WeatherLevels.effectLevels(weather, t)
+                    .relevantTo(weather.resolveEffectType(t), weather.isDaylightAt(t))
+            }
+            val live = WeatherLevels.effectLevels(weather, t)
             // Frost and dust are about the real air, whatever effect is being previewed
-            EffectLevels(
+            return EffectLevels(
                 wind = live.wind,
                 windBlowsRight = live.windBlowsRight,
                 frost = live.frost,
                 dust = live.dust,
                 heat = live.heat
-            ).relevantTo(studioPreviewEffectType)
-        } else {
-            activeEffectLevels
+            ).relevantTo(previewEffectTypeAt(t), previewIsDaylightAt(t))
         }
 
     val studioPreviewIsDaylight: Boolean
-        get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {
+        get() = previewIsDaylightAt(now)
+
+    val studioPreviewEffectType: WeatherEffectType
+        get() = previewEffectTypeAt(now)
+
+    private fun previewIsDaylightAt(t: Long): Boolean =
+        if (config.sourceMode == EffectSourceMode.PREVIEW) {
             config.previewDaylightMode.forcedPhase?.isDay ?: when (config.previewEffectType) {
                 WeatherEffectType.CLEAR_DAY -> true
                 WeatherEffectType.CLEAR_NIGHT -> false
-                else -> weather.isDaylightAt(now)
+                else -> weather.isDaylightAt(t)
             }
         } else {
-            weather.isDaylightAt(now)
+            weather.isDaylightAt(t)
         }
 
-    val studioPreviewEffectType: WeatherEffectType
-        get() = if (config.sourceMode == EffectSourceMode.PREVIEW) {
+    private fun previewEffectTypeAt(t: Long): WeatherEffectType =
+        if (config.sourceMode == EffectSourceMode.PREVIEW) {
             when (config.previewEffectType) {
                 WeatherEffectType.CLEAR_DAY,
                 WeatherEffectType.CLEAR_NIGHT -> {
-                    if (studioPreviewIsDaylight) WeatherEffectType.CLEAR_DAY else WeatherEffectType.CLEAR_NIGHT
+                    if (previewIsDaylightAt(t)) WeatherEffectType.CLEAR_DAY else WeatherEffectType.CLEAR_NIGHT
                 }
                 else -> config.previewEffectType
             }
         } else {
-            activeEffectType
+            weather.resolveEffectType(t)
         }
 }

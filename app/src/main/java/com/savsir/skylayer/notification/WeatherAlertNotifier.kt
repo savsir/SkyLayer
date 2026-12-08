@@ -19,12 +19,14 @@ import com.savsir.skylayer.domain.model.DailySummary
 import com.savsir.skylayer.domain.model.UserSettings
 import com.savsir.skylayer.domain.model.WeatherAlert
 import com.savsir.skylayer.domain.model.WeatherAlertType
+import com.savsir.skylayer.domain.model.isPrecipitation
 import com.savsir.skylayer.ui.format.UnitFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Posts the weather alerts of a background sync, one notification per [WeatherAlertType], and the
@@ -100,7 +102,8 @@ class WeatherAlertNotifier(context: Context) {
                     )
                 )
                 chance != null && chance > 0 -> add(localized.getString(R.string.daily_summary_rain_chance, chance))
-                else -> add(localized.getString(R.string.daily_summary_dry))
+                chance == 0 || (chance == null && summary.effectType?.isPrecipitation() != true) ->
+                    add(localized.getString(R.string.daily_summary_dry))
             }
         }
         val body = parts.joinToString(separator = ". ", postfix = ".")
@@ -126,8 +129,12 @@ class WeatherAlertNotifier(context: Context) {
      * @param utcOffsetSeconds offset of the forecast place, so the hour in the text is local there;
      * null uses the phone's time zone.
      */
-    fun show(alerts: List<WeatherAlert>, settings: UserSettings, utcOffsetSeconds: Int? = null) {
-        if (alerts.isEmpty() || !canNotify() || !hasPermission()) return
+    fun show(
+        alerts: List<WeatherAlert>,
+        settings: UserSettings,
+        utcOffsetSeconds: Int? = null
+    ): List<WeatherAlertType> {
+        if (alerts.isEmpty() || !canNotify() || !hasPermission()) return emptyList()
 
         val localized = localizedContext(settings)
         ensureChannel(localized)
@@ -136,6 +143,7 @@ class WeatherAlertNotifier(context: Context) {
         val hourFormat = hourFormatter(localized, zone)
         val contentIntent = openAppIntent()
 
+        val posted = mutableListOf<WeatherAlertType>()
         alerts.forEach { alert ->
             val (title, body) = text(localized, alert, settings, hourFormat)
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -149,16 +157,18 @@ class WeatherAlertNotifier(context: Context) {
                 .setAutoCancel(true)
                 .build()
             try {
-                manager.notify(NOTIFICATION_ID_BASE + alert.type.ordinal, notification)
+                manager.notify(notificationIdFor(alert.type), notification)
+                posted += alert.type
             } catch (error: SecurityException) {
                 // Permission revoked between the check and the post
                 Log.w(TAG, "could not post a weather alert", error)
             }
         }
+        return posted
     }
 
-    fun showTestNotification(settings: UserSettings) {
-        if (!canNotify() || !hasPermission()) return
+    fun showTestNotification(settings: UserSettings): Boolean {
+        if (!canNotify() || !hasPermission()) return false
         val localized = localizedContext(settings)
         ensureChannel(localized)
         val title = localized.getString(R.string.alert_test_title)
@@ -173,10 +183,12 @@ class WeatherAlertNotifier(context: Context) {
             .setContentIntent(openAppIntent())
             .setAutoCancel(true)
             .build()
-        try {
+        return try {
             manager.notify(TEST_NOTIFICATION_ID, notification)
+            true
         } catch (error: SecurityException) {
             Log.w(TAG, "could not post the test alert", error)
+            false
         }
     }
 
@@ -193,6 +205,15 @@ class WeatherAlertNotifier(context: Context) {
         manager.createNotificationChannel(channel)
     }
 
+    private fun notificationIdFor(type: WeatherAlertType): Int = when (type) {
+        WeatherAlertType.RAIN_SOON -> NOTIFICATION_ID_BASE + 0
+        WeatherAlertType.FROST -> NOTIFICATION_ID_BASE + 1
+        WeatherAlertType.HEAT -> NOTIFICATION_ID_BASE + 2
+        WeatherAlertType.HIGH_UV -> NOTIFICATION_ID_BASE + 3
+        WeatherAlertType.POOR_AIR -> NOTIFICATION_ID_BASE + 4
+        WeatherAlertType.STRONG_WIND -> NOTIFICATION_ID_BASE + 5
+    }
+
     private fun text(
         localized: Context,
         alert: WeatherAlert,
@@ -202,27 +223,27 @@ class WeatherAlertNotifier(context: Context) {
         WeatherAlertType.RAIN_SOON -> localized.getString(R.string.alert_rain_soon_title) to
             localized.getString(
                 R.string.alert_rain_soon_body,
-                alert.value,
+                alert.value.roundToInt(),
                 hourFormat.format(Instant.ofEpochMilli(alert.atMillis))
             )
         WeatherAlertType.FROST -> localized.getString(R.string.alert_frost_title) to
             localized.getString(
                 R.string.alert_frost_body,
-                UnitFormat.temperature(alert.value.toDouble(), settings.temperatureUnit)
+                UnitFormat.temperature(alert.value, settings.temperatureUnit)
             )
         WeatherAlertType.HEAT -> localized.getString(R.string.alert_heat_title) to
             localized.getString(
                 R.string.alert_heat_body,
-                UnitFormat.temperature(alert.value.toDouble(), settings.temperatureUnit)
+                UnitFormat.temperature(alert.value, settings.temperatureUnit)
             )
         WeatherAlertType.HIGH_UV -> localized.getString(R.string.alert_high_uv_title) to
-            localized.getString(R.string.alert_high_uv_body, alert.value)
+            localized.getString(R.string.alert_high_uv_body, alert.value.roundToInt())
         WeatherAlertType.POOR_AIR -> localized.getString(R.string.alert_poor_air_title) to
-            localized.getString(R.string.alert_poor_air_body, alert.value)
+            localized.getString(R.string.alert_poor_air_body, alert.value.roundToInt())
         WeatherAlertType.STRONG_WIND -> localized.getString(R.string.alert_strong_wind_title) to
             localized.getString(
                 R.string.alert_strong_wind_body,
-                UnitFormat.windSpeed(localized, alert.value.toDouble(), settings.windSpeedUnit),
+                UnitFormat.windSpeed(localized, alert.value, settings.windSpeedUnit),
                 hourFormat.format(Instant.ofEpochMilli(alert.atMillis))
             )
     }
